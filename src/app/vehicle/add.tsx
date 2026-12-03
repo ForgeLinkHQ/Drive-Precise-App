@@ -1,39 +1,43 @@
 import { useRouter } from 'expo-router';
-import { Briefcase, Heart, Search, User, Users } from 'lucide-react-native';
+import { Search, User, Users } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 
 import { useFeedback } from '@/components/feedback';
 import { DatePick, PlateInput } from '@/components/inputs';
 import { SlideFlow, type Step } from '@/components/SlideFlow';
-import { Banner, Button, Card, Chip, ChipRow, Field, Plate, Stepper, T } from '@/components/ui';
+import { Banner, Button, Card, Chip, ChipRow, Field, Plate, T } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle';
-import { isPlausibleReg, lookupVehicle, LookupError } from '@/lib/api';
+import type { RegistryVehicle } from '@/lib/contract';
+import { CoreError, messageOf } from '@/lib/core';
 import { addMonths, fmtDate, todayISO } from '@/lib/dates';
-import { estimateCurrentMileage, fmtMiles } from '@/lib/mileage';
-import { uid, useData } from '@/lib/store';
+import { isPlausibleReg } from '@/lib/registration';
+import { useData } from '@/lib/store';
 import { space } from '@/lib/theme';
-import type { ISODate, Vehicle } from '@/lib/types';
+import type { ISODate } from '@/lib/types';
 
-type Who = 'Me' | 'Partner' | 'Family' | 'Business';
 type Last = '6m' | '12m' | 'over' | 'unsure' | 'date';
 
+/**
+ * Add a car in under a minute: the registration, a glance at what the DVLA
+ * says, who drives it, roughly when it was last serviced, and the insurance
+ * renewal if they know it. The Control Centre fills in the rest.
+ */
 export default function AddVehicle() {
   const router = useRouter();
-  const { addVehicle, vehicles } = useData();
+  const { snapshot, run } = useData();
   const { toast } = useFeedback();
+  const vehicles = snapshot?.vehicles ?? [];
   const [i, setI] = useState(0);
   const [reg, setReg] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [found, setFound] = useState<Partial<Vehicle> | null>(null);
-  const [demo, setDemo] = useState(false);
+  const [found, setFound] = useState<RegistryVehicle | null>(null);
   const [manual, setManual] = useState(false);
   const [make, setMake] = useState('');
   const [model, setModel] = useState('');
-  const [who, setWho] = useState<Who | null>(vehicles.length === 0 ? 'Me' : null);
-  const [name, setName] = useState('');
-  const [miles, setMiles] = useState(0);
+  const [mine, setMine] = useState<boolean | null>(vehicles.length === 0 ? true : null);
+  const [driver, setDriver] = useState('');
   const [last, setLast] = useState<Last | null>(null);
   const [lastDate, setLastDate] = useState<ISODate | undefined>();
   const [insurance, setInsurance] = useState<ISODate | undefined>();
@@ -43,56 +47,47 @@ export default function AddVehicle() {
   const find = async () => {
     setErr(null);
     if (!isPlausibleReg(reg)) return setErr('That doesn’t look like a UK registration. Check the letters and numbers.');
-    if (vehicles.some((v) => v.registration === reg)) return setErr('That car is already in your garage.');
+    if (vehicles.some((v) => v.registration.replace(/\s/g, '') === reg)) return setErr('That car is already on your account.');
     setBusy(true);
     try {
-      const res = await lookupVehicle(reg);
-      setFound(res.vehicle);
-      setDemo(res.demo);
+      const { vehicle } = await run<{ vehicle: RegistryVehicle }>({ action: 'vehicle.lookup', registration: reg });
+      setFound(vehicle);
       setManual(false);
-      const est = estimateCurrentMileage({ motHistory: res.vehicle.motHistory ?? [] }, today);
-      if (est) setMiles(Math.round(est / 100) * 100);
       setI(1);
     } catch (e) {
-      setErr(e instanceof LookupError ? e.message : 'Couldn’t look that up. Try again or add the car by hand.');
+      if (e instanceof CoreError && (e.code === 'lookup_unavailable' || e.code === 'lookup_failed' || e.code === 'not_found')) {
+        // Never a guess: the customer types what the registers couldn't tell us.
+        setManual(true);
+        setFound(null);
+        setI(1);
+        toast(e.code === 'not_found' ? 'The DVLA has no record of that plate — check it, or add the details yourself' : 'The DVLA couldn’t be reached — add the details yourself', 'info');
+      } else setErr(messageOf(e));
     } finally {
       setBusy(false);
     }
   };
 
-  const serviceDate = (): ISODate | undefined =>
-    last === '6m' ? addMonths(today, -4) : last === '12m' ? addMonths(today, -9) : last === 'over' ? addMonths(today, -14) : last === 'date' ? lastDate : undefined;
+  const serviceDate = (): ISODate | null =>
+    last === '6m' ? addMonths(today, -4) : last === '12m' ? addMonths(today, -9) : last === 'over' ? addMonths(today, -14) : last === 'date' ? lastDate ?? null : null;
 
-  const finish = () => {
-    const driver = who === 'Me' ? 'Me' : who === 'Partner' ? name || 'Partner' : who === 'Business' ? 'Business' : name || 'Family';
-    const v: Vehicle = {
-      id: uid(),
-      registration: reg,
-      make: manual ? make.toUpperCase() : found?.make ?? make.toUpperCase(),
-      model: manual ? model || undefined : found?.model,
-      colour: found?.colour,
-      fuelType: found?.fuelType,
-      year: found?.year,
-      firstRegistered: found?.firstRegistered,
-      motExpiry: found?.motExpiry,
-      motStatus: found?.motStatus,
-      taxDue: found?.taxDue,
-      taxStatus: found?.taxStatus,
-      driver,
-      isFamily: who === 'Partner' || who === 'Family',
-      mileage: miles || undefined,
-      mileageRecordedAt: miles ? today : undefined,
-      insuranceRenewal: insurance,
-      insurer: insurer || undefined,
-      service: { intervalMonths: 12, intervalMiles: 10000, lastDate: serviceDate(), lastMileage: undefined },
-      motHistory: found?.motHistory ?? [],
-      custom: [],
-      source: manual ? 'manual' : demo ? 'demo' : 'dvla',
-      addedAt: today,
-    };
-    addVehicle(v);
-    toast(`${vehicleName(v)} added — reminders are set`);
-    router.replace(`/vehicle/${v.id}`);
+  const finish = async () => {
+    setBusy(true);
+    try {
+      const { vehicleId } = await run<{ vehicleId: string }>({ action: 'vehicle.add', registration: reg, manual: manual ? { make, model: model || undefined } : undefined });
+      const patch = {
+        ...(mine === false && driver.trim() ? { driverName: driver.trim() } : {}),
+        ...(serviceDate() ? { lastServiceDate: serviceDate() } : {}),
+        ...(insurance ? { insuranceDue: insurance } : {}),
+        ...(insurer.trim() ? { insurer: insurer.trim() } : {}),
+      };
+      if (Object.keys(patch).length) await run({ action: 'vehicle.update', id: vehicleId, patch });
+      toast(`${found ? vehicleName(found) : make} added — reminders are on`, 'ok');
+      router.replace({ pathname: '/vehicle/[id]', params: { id: vehicleId } });
+    } catch (e) {
+      toast(messageOf(e), 'info');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const steps: Step[] = [
@@ -106,16 +101,7 @@ export default function AddVehicle() {
           <PlateInput value={reg} onChange={setReg} onSubmit={find} />
           {err ? <Banner tone="warn" title={err} /> : null}
           <Button title="Find my car" icon={Search} onPress={find} loading={busy} disabled={reg.length < 2} />
-          <Button
-            title="Add it by hand instead"
-            variant="ghost"
-            disabled={reg.length < 2}
-            onPress={() => {
-              setManual(true);
-              setFound(null);
-              setI(1);
-            }}
-          />
+          <Button title="Add it by hand instead" variant="ghost" disabled={reg.length < 2} onPress={() => { setManual(true); setFound(null); setI(1); }} />
         </View>
       ),
     },
@@ -128,71 +114,49 @@ export default function AddVehicle() {
           render: () => (
             <View style={{ gap: space.l }}>
               <Plate reg={reg} size="l" />
-              <Field label="Make" value={make} onChangeText={setMake} placeholder="e.g. Ford" autoCapitalize="words" />
-              <Field label="Model (optional)" value={model} onChangeText={setModel} placeholder="e.g. Focus" autoCapitalize="words" />
+              <Field label="Make" value={make} onChangeText={setMake} placeholder="e.g. BMW" autoCapitalize="characters" />
+              <Field label="Model (optional)" value={model} onChangeText={setModel} placeholder="e.g. 320d M Sport" />
             </View>
           ),
         }
       : {
-          key: 'confirm',
+          key: 'found',
           title: 'Is this your car?',
-          hideNext: true,
-          render: (next) => (
-            <View style={{ gap: space.l }}>
-              {demo ? <Banner title="Demo details" body="Connect the DVLA lookup to show the real record for this registration." /> : null}
-              <Card style={{ gap: space.s }}>
-                <Plate reg={reg} size="l" />
-                <T v="title">{found ? vehicleName({ ...(found as Vehicle), make: found.make ?? '' }) : ''}</T>
-                <T color="muted">{[found?.colour, found?.year, found?.fuelType].filter(Boolean).join(' · ')}</T>
-                <T>MOT: {found?.motExpiry ? `valid until ${fmtDate(found.motExpiry)}` : found?.motStatus ?? 'Not found'}</T>
-                <T>Tax: {found?.taxStatus === 'SORN' ? 'SORN' : found?.taxDue ? `due ${fmtDate(found.taxDue)}` : found?.taxStatus ?? 'Not found'}</T>
-              </Card>
-              <Button title="Yes, that’s it" onPress={next} />
-              <Button title="No — try again" variant="secondary" onPress={() => setI(0)} />
-            </View>
+          render: () => (
+            <Card>
+              <Plate reg={reg} size="l" />
+              <T v="heading" style={{ marginTop: space.m }}>
+                {found ? vehicleName(found) : reg}
+              </T>
+              <T color="muted">{[found?.colour, found?.fuel, found?.year].filter(Boolean).join(' · ')}</T>
+              {found?.motDue ? <T v="small" style={{ marginTop: space.s }}>MOT until {fmtDate(found.motDue)}</T> : null}
+              {found?.taxDue ? <T v="small">Taxed until {fmtDate(found.taxDue)}</T> : null}
+              {found?.recallStatus ? <T v="small" color="overdue" weight="700">Outstanding manufacturer recall</T> : null}
+              {!found?.model ? <T v="small" color="muted" style={{ marginTop: space.s }}>The DVLA doesn’t give the model — you can add it on the car’s page.</T> : null}
+            </Card>
           ),
         },
     {
       key: 'who',
       title: 'Who drives it?',
-      help: 'Family cars get the same reminders, so nothing gets missed.',
-      valid: !!who && (who === 'Me' || who === 'Business' || name.trim().length > 0 || who === 'Partner'),
+      help: 'Add the household’s cars too — you keep their reminders in one place.',
+      valid: mine === true || (mine === false && driver.trim().length > 0),
       render: (next) => (
         <View style={{ gap: space.l }}>
           <ChipRow>
-            <Chip label="Me" icon={User} selected={who === 'Me'} grow onPress={() => { setWho('Me'); next(); }} />
-            <Chip label="My partner" icon={Heart} selected={who === 'Partner'} grow onPress={() => setWho('Partner')} />
-            <Chip label="Family member" icon={Users} selected={who === 'Family'} grow onPress={() => setWho('Family')} />
-            <Chip label="Business" icon={Briefcase} selected={who === 'Business'} grow onPress={() => { setWho('Business'); next(); }} />
+            <Chip label="Me" icon={User} selected={mine === true} grow onPress={() => { setMine(true); next(); }} />
+            <Chip label="Someone else" icon={Users} selected={mine === false} grow onPress={() => setMine(false)} />
           </ChipRow>
-          {who === 'Partner' || who === 'Family' ? (
-            <Field label="Their first name" value={name} onChangeText={setName} placeholder="e.g. Jess" autoCapitalize="words" autoFocus />
-          ) : null}
-        </View>
-      ),
-    },
-    {
-      key: 'miles',
-      title: 'Roughly how many miles?',
-      help: 'Look at the dashboard. Close enough is fine — it helps us time the next service.',
-      optional: true,
-      render: () => (
-        <View style={{ gap: space.m }}>
-          <Stepper value={miles} onChange={setMiles} step={1000} label="Mileage" />
-          {found?.motHistory?.length ? (
-            <T v="small" color="muted">
-              Based on its MOT history we’ve guessed about {fmtMiles(estimateCurrentMileage({ motHistory: found.motHistory }, today))}.
-            </T>
-          ) : null}
+          {mine === false ? <Field label="Their name" value={driver} onChangeText={setDriver} placeholder="e.g. Sarah" autoComplete="name" /> : null}
         </View>
       ),
     },
     {
       key: 'service',
       title: 'When was it last serviced?',
-      help: 'We’ll work out when the next one is due.',
+      help: 'A rough answer is fine — we estimate the date from it for your service reminder, and you can set the exact date on the car’s page any time.',
       optional: true,
-      valid: last !== 'date' || !!lastDate,
+      valid: last !== null && (last !== 'date' || !!lastDate),
       render: (next) => (
         <View style={{ gap: space.l }}>
           <ChipRow>
@@ -200,6 +164,7 @@ export default function AddVehicle() {
             <Chip label="6–12 months ago" grow selected={last === '12m'} onPress={() => { setLast('12m'); next(); }} />
             <Chip label="Over a year ago" grow selected={last === 'over'} onPress={() => { setLast('over'); next(); }} />
             <Chip label="I know the date" grow selected={last === 'date'} onPress={() => setLast('date')} />
+            <Chip label="Not sure" grow selected={last === 'unsure'} onPress={() => { setLast('unsure'); next(); }} />
           </ChipRow>
           {last === 'date' ? <DatePick label="Last service" value={lastDate} onChange={setLastDate} from={addMonths(today, -23)} months={24} max={today} /> : null}
         </View>
@@ -208,25 +173,16 @@ export default function AddVehicle() {
     {
       key: 'insurance',
       title: 'When does the insurance renew?',
-      help: 'It’s on your policy or renewal email. We’ll remind you before it’s due.',
+      help: 'Optional — we’ll remind you before it does.',
       optional: true,
       render: () => (
         <View style={{ gap: space.l }}>
           <DatePick label="Renewal date" value={insurance} onChange={setInsurance} min={today} />
-          <Field label="Insurer (optional)" value={insurer} onChangeText={setInsurer} placeholder="e.g. Admiral" autoCapitalize="words" />
+          <Field label="Insurer (optional)" value={insurer} onChangeText={setInsurer} placeholder="e.g. Admiral" />
         </View>
       ),
     },
   ];
 
-  return (
-    <SlideFlow
-      steps={steps}
-      index={i}
-      onIndexChange={setI}
-      onClose={() => router.back()}
-      onFinish={finish}
-      finishLabel="Add car"
-    />
-  );
+  return <SlideFlow steps={steps} index={i} onIndexChange={setI} onClose={() => router.back()} onFinish={finish} finishLabel="Add car" busy={busy} />;
 }

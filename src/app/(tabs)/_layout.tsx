@@ -1,18 +1,17 @@
 import { Tabs } from 'expo-router';
-import { CalendarCheck, Car, Crown, House, User } from 'lucide-react-native';
+import { CalendarCheck, Crown, House, User } from 'lucide-react-native';
 import { Platform } from 'react-native';
 
 import { useSettings } from '@/lib/settings';
-import { todayISO } from '@/lib/dates';
-import { coveringBooking } from '@/lib/schedule';
+import { bookingFor } from '@/components/vehicle';
 import { useData } from '@/lib/store';
 
 export default function TabLayout() {
   const { colors, scale, settings } = useSettings();
-  const { quotes, due, bookings } = useData();
-  const waiting = quotes.filter((q) => q.status === 'awaiting').length;
-  const today = todayISO();
-  const urgent = due.filter((d) => d.status === 'overdue' && !coveringBooking(d, bookings, today)).length;
+  const { snapshot } = useData();
+  const waiting = snapshot?.quotes.filter((q) => q.canDecide).length ?? 0;
+  const bookings = snapshot?.bookings ?? [];
+  const urgent = snapshot?.vehicles.flatMap((v) => v.due).filter((d) => d.status === 'overdue' && !bookingFor(d, bookings)).length ?? 0;
   const size = 24 * Math.min(scale, 1.2);
 
   return (
@@ -37,10 +36,9 @@ export default function TabLayout() {
           title: 'Home',
           tabBarIcon: ({ color }) => <House color={color} size={size} />,
           tabBarBadge: waiting || urgent ? waiting + urgent : undefined,
-          tabBarAccessibilityLabel: `Home${waiting ? `, ${waiting} repair quote waiting` : ''}${urgent ? `, ${urgent} overdue` : ''}`,
+          tabBarAccessibilityLabel: `Home${waiting ? `, ${waiting} quote waiting` : ''}${urgent ? `, ${urgent} overdue` : ''}`,
         }}
       />
-      <Tabs.Screen name="garage" options={{ title: 'Garage', tabBarIcon: ({ color }) => <Car color={color} size={size} /> }} />
       <Tabs.Screen name="bookings" options={{ title: 'Bookings', tabBarIcon: ({ color }) => <CalendarCheck color={color} size={size} /> }} />
       <Tabs.Screen name="club" options={{ title: 'Club', tabBarIcon: ({ color }) => <Crown color={color} size={size} /> }} />
       <Tabs.Screen name="me" options={{ title: 'Me', tabBarIcon: ({ color }) => <User color={color} size={size} /> }} />

@@ -1,132 +1,123 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CalendarX, Circle, CircleCheck, Repeat, TriangleAlert, Wrench } from 'lucide-react-native';
+import { CalendarX, Circle, CircleCheck, ClipboardCheck, FileText, MessageCircle, Phone, Repeat, TriangleAlert } from 'lucide-react-native';
 import { View } from 'react-native';
 
 import { useFeedback } from '@/components/feedback';
-import { Button, Card, Empty, ListRow, Plate, Screen, Section, StatusPill, T } from '@/components/ui';
+import { Banner, Button, Card, Empty, ListRow, Plate, Screen, Section, T } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle';
-import { BOOKING_STATUS, serviceInfo } from '@/lib/catalogue';
-import { fmtDate, fmtDay, todayISO } from '@/lib/dates';
+import { messageOf } from '@/lib/core';
+import { fmtDay } from '@/lib/dates';
+import { openUrl } from '@/lib/device';
 import { useSettings } from '@/lib/settings';
 import { useData } from '@/lib/store';
 import { space } from '@/lib/theme';
 import type { BookingStatus } from '@/lib/types';
 
-const STAGES: { key: BookingStatus; label: string }[] = [
-  { key: 'requested', label: 'Requested' },
-  { key: 'confirmed', label: 'Confirmed' },
-  { key: 'in-progress', label: 'Being worked on' },
-  { key: 'completed', label: 'Done' },
+const STAGES: { keys: BookingStatus[]; label: string }[] = [
+  { keys: ['requested', 'awaiting_date'], label: 'Requested' },
+  { keys: ['confirmed'], label: 'Confirmed' },
+  { keys: ['on_the_way'], label: 'On the way' },
+  { keys: ['in_progress'], label: 'Being worked on' },
+  { keys: ['completed'], label: 'Done' },
 ];
 
+/** One visit: where it stands, when and where, and what came of it. */
 export default function BookingDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const data = useData();
+  const { snapshot, run } = useData();
   const { colors } = useSettings();
   const { confirm, toast } = useFeedback();
-  const b = data.bookings.find((x) => x.id === id);
+  const b = snapshot?.bookings.find((x) => x.id === id);
 
-  if (!b) {
+  if (!snapshot || !b) {
     return (
       <Screen back>
         <Empty icon={TriangleAlert} title="Booking not found" />
       </Screen>
     );
   }
-  const car = data.vehicle(b.vehicleId);
-  const st = BOOKING_STATUS[b.status];
-  const stageIdx = STAGES.findIndex((s) => s.key === b.status);
-  const canCancel = (b.status === 'requested' || b.status === 'confirmed') && b.date > todayISO();
-  const quote = data.quotes.find((q) => q.bookingId === b.id);
+  const car = snapshot.vehicles.find((v) => v.id === b.vehicleId);
+  const stageIdx = STAGES.findIndex((s) => s.keys.includes(b.status));
+  const when = b.date ? `${fmtDay(b.date, true)}${b.slot ? `, from ${b.slot}` : ''}` : b.requestedDate ? `You asked for ${fmtDay(b.requestedDate, true)}${b.requestedSlot ? ` at ${b.requestedSlot}` : ''}` : 'Date to agree';
+  const { business } = snapshot;
+
+  const cancel = async () => {
+    const ok = await confirm({ title: 'Cancel this visit?', body: 'We’ll let Drive Precise know straight away.', confirm: 'Cancel visit', cancel: 'Keep it', danger: true });
+    if (!ok) return;
+    try {
+      await run({ action: 'booking.cancel', id: b.id });
+      toast('Visit cancelled');
+    } catch (e) {
+      toast(messageOf(e), 'info');
+    }
+  };
 
   return (
     <Screen
       back
-      title={serviceInfo(b.service).label}
-      subtitle={b.status === 'completed' ? fmtDate(b.date) : `${fmtDay(b.date, true)} · ${b.slot === 'AM' ? 'Morning' : 'Afternoon'}`}
+      title={b.statusLabel}
+      subtitle={b.reference ?? undefined}
       footer={
         b.status === 'completed' || b.status === 'cancelled' ? (
-          <Button
-            title="Book this again"
-            icon={Repeat}
-            onPress={() => router.push({ pathname: '/booking/new', params: { vehicleId: b.vehicleId, service: b.service } })}
-          />
-        ) : undefined
+          <Button title="Book the same again" icon={Repeat} onPress={() => router.push({ pathname: '/booking/new', params: { vehicleId: b.vehicleId ?? '', service: b.services.join(',') } })} />
+        ) : b.canCancel ? (
+          <Button title="Cancel this visit" icon={CalendarX} variant="secondary" onPress={cancel} />
+        ) : null
       }
     >
-      <StatusPill status={st.tone} text={st.text} big />
+      {b.status === 'on_the_way' ? <Banner tone="ok" title={`${business.mechanicName.split(' ')[0]} is on the way${b.etaMinutes ? ` — about ${b.etaMinutes} minutes` : ''}`} /> : null}
+      {b.status === 'cancelled' && b.cancellationReason ? <Banner tone="warn" title="Cancelled" body={b.cancellationReason} /> : null}
 
       {b.status !== 'cancelled' ? (
-        <Section title="Progress">
-          <Card>
-            {STAGES.map((s, k) => {
-              const doneStage = k <= stageIdx;
-              const Icon = doneStage ? CircleCheck : Circle;
-              return (
-                <View key={s.key} accessible accessibilityLabel={`${s.label}${doneStage ? ', done' : ''}`} style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 40 }}>
-                  <Icon size={22} color={doneStage ? colors.ok : colors.muted} />
-                  <T weight={k === stageIdx ? '800' : '500'} color={doneStage ? 'text' : 'muted'}>
-                    {s.label}
-                  </T>
-                </View>
-              );
-            })}
-          </Card>
-        </Section>
-      ) : null}
-
-      <Section title="Details">
-        <Card style={{ gap: space.m }}>
-          {car ? (
-            <View style={{ gap: 4 }}>
-              <Plate reg={car.registration} />
-              <T weight="700">{vehicleName(car)}</T>
+        <View accessibilityLabel={`Progress: ${STAGES[Math.max(0, stageIdx)].label}`} style={{ flexDirection: 'row', gap: space.xs, marginBottom: space.l }}>
+          {STAGES.map((s, i) => (
+            <View key={s.label} style={{ flex: 1, alignItems: 'center', gap: 4 }}>
+              {i <= stageIdx ? <CircleCheck size={20} color={colors.ok} /> : <Circle size={20} color={colors.muted} />}
+              <T v="tiny" align="center" color={i <= stageIdx ? 'text' : 'muted'}>
+                {s.label}
+              </T>
             </View>
-          ) : null}
-          <T>
-            <T weight="700">Where: </T>
-            {b.address || b.location}
+          ))}
+        </View>
+      ) : null}
+
+      <Card>
+        {car ? <Plate reg={car.registration} /> : null}
+        <T weight="700" style={{ marginTop: space.s }}>
+          {car ? vehicleName(car) : 'Your car'}
+        </T>
+        <T style={{ marginTop: space.s }}>{b.work}</T>
+        <T v="small" color="muted" style={{ marginTop: space.s }}>
+          {when}
+        </T>
+        {b.address ? (
+          <T v="small" color="muted">
+            {b.address} {b.postcode}
           </T>
-          {b.notes ? (
-            <T>
-              <T weight="700">Your notes: </T>
-              {b.notes}
-            </T>
-          ) : null}
-          {b.summary ? (
-            <T>
-              <T weight="700">Work done: </T>
-              {b.summary}
-            </T>
-          ) : null}
-          {b.priceGBP ? <T v="heading">Total £{b.priceGBP.toLocaleString('en-GB')}</T> : null}
-        </Card>
+        ) : null}
+        {b.notes ? (
+          <T v="small" style={{ marginTop: space.s }}>
+            “{b.notes}”
+          </T>
+        ) : null}
+      </Card>
+
+      {b.reportIds.length || b.quoteIds.length ? (
+        <Section title="From this visit">
+          {b.reportIds.map((rid) => (
+            <ListRow key={rid} icon={ClipboardCheck} title="Read the report" sub="Everything we checked and found" onPress={() => router.push(`/report/${rid}`)} />
+          ))}
+          {b.quoteIds.map((qid) => (
+            <ListRow key={qid} icon={FileText} title="See the quote" sub="Approve all of it, or just what you want" onPress={() => router.push(`/quote/${qid}`)} />
+          ))}
+        </Section>
+      ) : null}
+
+      <Section title="Questions?">
+        <ListRow icon={Phone} title={`Call ${business.phoneDisplay}`} onPress={() => openUrl(`tel:${business.phoneE164}`)} />
+        <ListRow icon={MessageCircle} title="WhatsApp us" onPress={() => openUrl(`https://wa.me/${business.phoneE164.replace(/\D/g, '')}?text=${encodeURIComponent(`Hi, about booking ${b.reference ?? ''}`)}`)} />
       </Section>
-
-      {quote ? (
-        <Section>
-          <Card>
-            <ListRow icon={Wrench} title="Extra work found" sub={quote.status === 'awaiting' ? 'Waiting for your OK' : 'You’ve answered'} onPress={() => router.push(`/repairs/${quote.id}`)} />
-          </Card>
-        </Section>
-      ) : null}
-
-      {canCancel ? (
-        <Section>
-          <Button
-            title="Cancel this booking"
-            icon={CalendarX}
-            variant="danger"
-            onPress={async () => {
-              if (await confirm({ title: 'Cancel this booking?', body: `${serviceInfo(b.service).label} on ${fmtDay(b.date, true)}.`, confirm: 'Cancel booking', cancel: 'Keep it', danger: true })) {
-                data.cancelBooking(b.id);
-                toast('Booking cancelled');
-              }
-            }}
-          />
-        </Section>
-      ) : null}
     </Screen>
   );
 }

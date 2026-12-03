@@ -1,15 +1,14 @@
 import { useRouter } from 'expo-router';
-import { CalendarCheck, Car, Crown, Gift, Plus, Repeat, Wrench } from 'lucide-react-native';
+import { CalendarCheck, Car, ClipboardCheck, Crown, Plus, Wrench } from 'lucide-react-native';
 import { View } from 'react-native';
 
-import { dueHeadline, KIND_ICON, vehicleName, VehicleCard } from '@/components/vehicle';
-import { Banner, Button, Card, Empty, FadeIn, IconButton, Plate, Screen, Section, StatusPill, T } from '@/components/ui';
-import { serviceInfo, tierFor } from '@/lib/catalogue';
-import { fmtDate, fmtDay, relDays, todayISO } from '@/lib/dates';
-import { coveringBooking, nextUp, serviceForKind } from '@/lib/schedule';
+import { Banner, Button, Card, Empty, FadeIn, IconButton, Screen, Section, StatusPill, T } from '@/components/ui';
+import { dueHeadline, KIND_ICON, nextUp, vehicleName, VehicleCard } from '@/components/vehicle';
+import { fmtDate, fmtDay, todayISO } from '@/lib/dates';
+import { gbp } from '@/lib/format';
 import { useSettings } from '@/lib/settings';
 import { useData } from '@/lib/store';
-import { radius, space, statusColor } from '@/lib/theme';
+import { space } from '@/lib/theme';
 import type { DueItem } from '@/lib/types';
 
 function greeting(): string {
@@ -17,67 +16,62 @@ function greeting(): string {
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
+/** At a glance: the one thing to do next, quotes waiting, the next visit, and every car. */
 export default function Home() {
   const router = useRouter();
   const { colors } = useSettings();
-  const data = useData();
-  const { profile, vehicles, bookings, quotes, club, due, syncError } = data;
-  const first = (profile.name || '').split(' ')[0];
-
+  const { snapshot, syncError, refresh, ready } = useData();
   const today = todayISO();
-  // Anything already booked in drops out of "next up" — no nagging about a job we're already doing.
-  const top = nextUp(due.filter((d) => !coveringBooking(d, bookings, today)));
-  const topCar = top ? data.vehicle(top.vehicleId) : undefined;
-  const awaiting = quotes.filter((q) => q.status === 'awaiting');
-  const upcoming = bookings
-    .filter((b) => ['requested', 'confirmed', 'in-progress'].includes(b.status) && b.date >= today)
-    .sort((a, b) => (a.date < b.date ? -1 : 1))[0];
-  const lastDone = bookings.filter((b) => b.status === 'completed').sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-  const lastDoneCar = lastDone ? data.vehicle(lastDone.vehicleId) : undefined;
-  const { tier } = tierFor(club.points);
+
+  if (!snapshot) {
+    return (
+      <Screen title="Drive Precise">
+        {syncError ? <Banner tone="warn" title={syncError} action={<Button title="Try again" onPress={refresh} compact />} /> : null}
+        {!ready ? <T color="muted">Loading your account…</T> : null}
+      </Screen>
+    );
+  }
+
+  const { account, vehicles, bookings, quotes, reports, club } = snapshot;
+  const first = account.name.split(' ')[0];
+  const top = nextUp(vehicles, bookings);
+  const topCar = top ? vehicles.find((v) => v.id === top.vehicleId) : undefined;
+  const waiting = quotes.filter((q) => q.canDecide);
+  const upcoming = bookings.filter((b) => ['requested', 'awaiting_date', 'confirmed', 'on_the_way', 'in_progress'].includes(b.status));
+  const latestReport = reports[0];
 
   const act = (d: DueItem) => {
-    if (d.action === 'book') router.push({ pathname: '/booking/new', params: { vehicleId: d.vehicleId, service: serviceForKind(d.kind) } });
-    else router.push({ pathname: '/reminder', params: { vehicleId: d.vehicleId, kind: d.kind } });
+    if (d.bookServices.length) router.push({ pathname: '/booking/new', params: { vehicleId: d.vehicleId, service: d.bookServices[0] } });
+    else router.push({ pathname: '/vehicle/[id]', params: { id: d.vehicleId } });
   };
 
   return (
-    <Screen
-      title={`${greeting()}${first ? `, ${first}` : ''}`}
-      subtitle={fmtDay(today, true)}
-      right={<IconButton icon={Plus} label="Add a car" onPress={() => router.push('/vehicle/add')} />}
-    >
+    <Screen title={`${greeting()}${first ? `, ${first}` : ''}`} subtitle={fmtDay(today, true)} right={<IconButton icon={Plus} label="Add a car" onPress={() => router.push('/vehicle/add')} />}>
       {syncError ? <Banner tone="warn" title={syncError} /> : null}
 
-      {vehicles.length === 0 ? (
-        <Empty
-          icon={Car}
-          title="Add your first car"
-          body="Type the registration and we’ll fetch the MOT and tax dates from the DVLA for you."
-          action={<Button title="Add a car" icon={Plus} onPress={() => router.push('/vehicle/add')} />}
-        />
+      {upcoming.find((b) => b.status === 'on_the_way') ? (
+        <Card tone="gold" onPress={() => router.push(`/booking/${upcoming.find((b) => b.status === 'on_the_way')!.id}`)} label="Drive Precise is on the way" style={{ marginBottom: space.m }}>
+          <T weight="800" color="onGold">
+            {snapshot.business.mechanicName.split(' ')[0]} is on the way
+            {upcoming.find((b) => b.status === 'on_the_way')!.etaMinutes ? ` — about ${upcoming.find((b) => b.status === 'on_the_way')!.etaMinutes} minutes` : ''}
+          </T>
+        </Card>
       ) : null}
 
-      {awaiting.map((q) => {
-        const car = data.vehicle(q.vehicleId);
-        const total = q.items.reduce((s, i) => s + i.priceGBP, 0);
+      {waiting.map((q) => {
+        const car = vehicles.find((v) => v.id === q.vehicleId);
         return (
           <FadeIn key={q.id}>
-            <Card
-              tone="gold"
-              onPress={() => router.push(`/repairs/${q.id}`)}
-              label={`${q.items.length} repairs need your OK on ${car ? vehicleName(car) : 'your car'}. Up to £${total}.`}
-              hint="Opens the repair list to approve or decline"
-              style={{ marginBottom: space.m }}
-            >
+            <Card tone="gold" onPress={() => router.push(`/quote/${q.id}`)} label={`Quote ${q.reference}: ${q.lines.length} items, ${gbp(q.total)}. Tap to approve or decline.`} style={{ marginBottom: space.m }}>
               <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
                 <Wrench size={26} color={colors.onGold} />
                 <View style={{ flex: 1 }}>
                   <T weight="800" color="onGold">
-                    {q.items.length} repairs need your OK
+                    Quote ready — {gbp(q.total)}
                   </T>
                   <T v="small" color="onGold">
-                    {car ? `${vehicleName(car)} · ` : ''}Tap to approve or decline
+                    {car ? `${vehicleName(car)} · ` : ''}
+                    {q.lines.length} item{q.lines.length === 1 ? '' : 's'} · approve all or just what you want
                   </T>
                 </View>
               </View>
@@ -86,113 +80,94 @@ export default function Home() {
         );
       })}
 
-      {top && topCar ? (
-        <FadeIn>
-          <Card style={{ borderColor: statusColor(colors, top.status), borderWidth: 2, gap: space.m }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
+      {vehicles.length === 0 ? (
+        <Empty
+          icon={Car}
+          title="Add your first car"
+          body="Type the registration and we’ll fetch the MOT and tax dates from the DVLA for you."
+          action={<Button title="Add a car" icon={Plus} onPress={() => router.push('/vehicle/add')} />}
+        />
+      ) : top ? (
+        <Section title="Next up">
+          <Card onPress={() => act(top)} label={`${dueHeadline(top)}${topCar ? ` for ${vehicleName(topCar)}` : ''}`}>
+            <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
               {(() => {
                 const Icon = KIND_ICON[top.kind];
-                return <Icon size={22} color={statusColor(colors, top.status)} />;
+                return <Icon size={28} color={colors.goldText} />;
               })()}
-              <T v="small" weight="700" color="muted">
-                NEXT UP
-              </T>
-            </View>
-            <T v="title" a11yRole="header">
-              {dueHeadline(top)}
-            </T>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, flexWrap: 'wrap' }}>
-              <Plate reg={topCar.registration} size="s" />
-              <T v="small" color="muted">
-                {vehicleName(topCar)}
-                {top.dueDate ? ` · ${fmtDate(top.dueDate)}` : ''}
-              </T>
-            </View>
-            <StatusPill status={top.status} text={top.status === 'unknown' ? 'Needs a date' : relDays(top.daysLeft)} big />
-            <Button
-              title={top.action === 'book' ? 'Book with Drive Precise' : top.action === 'renew' ? 'Update the date' : 'Add the date'}
-              icon={top.action === 'book' ? CalendarCheck : undefined}
-              onPress={() => act(top)}
-            />
-          </Card>
-        </FadeIn>
-      ) : null}
-
-      {upcoming ? (
-        <Section title="Your next visit">
-          <Card onPress={() => router.push(`/booking/${upcoming.id}`)} label={`${serviceInfo(upcoming.service).label} on ${fmtDay(upcoming.date, true)}, ${upcoming.slot === 'AM' ? 'morning' : 'afternoon'}. ${upcoming.status}.`}>
-            <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
-              <View style={{ width: 56, borderRadius: radius.m, backgroundColor: colors.surface2, alignItems: 'center', paddingVertical: space.s }}>
-                <T v="small" color="gold" weight="800">
-                  {fmtDay(upcoming.date).split(' ')[0].toUpperCase()}
-                </T>
-                <T v="title">{fmtDay(upcoming.date).split(' ')[1]}</T>
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
-                <T weight="700">{serviceInfo(upcoming.service).label}</T>
+              <View style={{ flex: 1, gap: 4 }}>
+                <T v="heading">{dueHeadline(top)}</T>
                 <T v="small" color="muted">
-                  {upcoming.slot === 'AM' ? 'Morning' : 'Afternoon'} · {upcoming.location}
-                  {data.vehicle(upcoming.vehicleId) ? ` · ${vehicleName(data.vehicle(upcoming.vehicleId)!)}` : ''}
+                  {topCar ? `${topCar.registration} · ${vehicleName(topCar)}` : ''}
                 </T>
-                <StatusPill status={upcoming.status === 'requested' ? 'soon' : 'ok'} text={upcoming.status === 'requested' ? 'Waiting for confirmation' : 'Confirmed'} />
+                <StatusPill status={top.status} text={top.dueDate ? fmtDate(top.dueDate) : 'Needs a date'} label={top.basis} />
+                <T v="tiny" color="muted">
+                  {top.basis}
+                </T>
               </View>
             </View>
+            {top.bookServices.length ? <Button title="Book it" onPress={() => act(top)} style={{ marginTop: space.m }} /> : null}
           </Card>
         </Section>
-      ) : null}
+      ) : (
+        <Banner tone="ok" title="All up to date" body="Nothing is due in the next month. We’ll remind you." />
+      )}
 
-      <Section title="Quick actions">
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
-          <QuickAction icon={CalendarCheck} label="Book a visit" onPress={() => router.push('/booking/new')} />
-          {lastDone && lastDoneCar ? (
-            <QuickAction
-              icon={Repeat}
-              label="Rebook last visit"
-              sub={`${serviceInfo(lastDone.service).short} · ${vehicleName(lastDoneCar)}`}
-              onPress={() => router.push({ pathname: '/booking/new', params: { vehicleId: lastDone.vehicleId, service: lastDone.service } })}
-            />
-          ) : null}
-          <QuickAction icon={Plus} label="Add a car" sub="Yours or family" onPress={() => router.push('/vehicle/add')} />
-          <QuickAction icon={Gift} label="Refer a friend" sub="Earn club points" onPress={() => router.push('/refer')} />
-        </View>
-      </Section>
-
-      {vehicles.length ? (
-        <Section title="Your cars">
-          {vehicles.map((v) => (
-            <VehicleCard key={v.id} v={v} items={due.filter((d) => d.vehicleId === v.id)} onPress={() => router.push(`/vehicle/${v.id}`)} bookings={bookings} />
+      {upcoming.length ? (
+        <Section title="Bookings">
+          {upcoming.map((b) => (
+            <Card key={b.id} onPress={() => router.push(`/booking/${b.id}`)} label={`${b.statusLabel}. ${b.work}`}>
+              <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
+                <CalendarCheck size={24} color={colors.goldText} />
+                <View style={{ flex: 1 }}>
+                  <T weight="700">{b.date ? `${fmtDay(b.date)}${b.slot ? ` · ${b.slot}` : ''}` : b.requestedDate ? `Asked for ${fmtDay(b.requestedDate)}` : 'Date to agree'}</T>
+                  <T v="small" color="muted" numberOfLines={2}>
+                    {b.statusLabel} · {b.work}
+                  </T>
+                </View>
+              </View>
+            </Card>
           ))}
         </Section>
       ) : null}
 
-      <Section>
-        <Card onPress={() => router.push('/club')} label={club.joined ? `Car Club ${tier} member, ${club.points} points` : 'Join the Drive Precise Car Club'}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
-            <Crown size={26} color={colors.goldText} />
-            <View style={{ flex: 1 }}>
-              <T weight="800">{club.joined ? `${tier} member` : 'Join the Car Club'}</T>
-              <T v="small" color="muted">
-                {club.joined ? `${club.points} points · see your offers` : 'Free. Offers, rewards and priority slots.'}
+      {vehicles.length ? (
+        <Section title="Your cars" action={<Button title="Add" icon={Plus} onPress={() => router.push('/vehicle/add')} variant="ghost" compact />}>
+          {vehicles.map((v) => (
+            <VehicleCard key={v.id} v={v} bookings={bookings} onPress={() => router.push({ pathname: '/vehicle/[id]', params: { id: v.id } })} />
+          ))}
+        </Section>
+      ) : null}
+
+      {latestReport ? (
+        <Section title="Latest report">
+          <Card onPress={() => router.push(`/report/${latestReport.id}`)} label={`${latestReport.title}. ${latestReport.urgent} urgent, ${latestReport.advise} to watch.`}>
+            <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
+              <ClipboardCheck size={24} color={colors.goldText} />
+              <View style={{ flex: 1 }}>
+                <T weight="700">{latestReport.title}</T>
+                <T v="small" color="muted">
+                  {[latestReport.score !== null ? `${latestReport.score}/100` : null, latestReport.urgent ? `${latestReport.urgent} urgent` : null, latestReport.advise ? `${latestReport.advise} to watch` : null, latestReport.completedAt ? fmtDay(latestReport.completedAt.slice(0, 10)) : null].filter(Boolean).join(' · ')}
+                </T>
+              </View>
+            </View>
+          </Card>
+        </Section>
+      ) : null}
+
+      {club.enabled ? (
+        <Section title="Car Club">
+          <Card onPress={() => router.push('/(tabs)/club')} label={club.member ? `${club.balance} points, ${club.tierLabel}` : 'Join the Car Club'}>
+            <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
+              <Crown size={24} color={colors.goldText} />
+              <T weight="700" style={{ flex: 1 }}>
+                {club.member ? `${club.balance} points · ${club.tierLabel}` : `Join free — ${snapshot.business.club.pointsPerVisit} points every visit`}
               </T>
             </View>
-          </View>
-        </Card>
-      </Section>
-    </Screen>
-  );
-}
-
-function QuickAction({ icon: Icon, label, sub, onPress }: { icon: typeof Car; label: string; sub?: string; onPress: () => void }) {
-  const { colors } = useSettings();
-  return (
-    <Card onPress={onPress} label={sub ? `${label}, ${sub}` : label} style={{ flexGrow: 1, flexBasis: '45%', padding: space.m, gap: space.s }} tone="raised">
-      <Icon size={24} color={colors.goldText} />
-      <T weight="700">{label}</T>
-      {sub ? (
-        <T v="small" color="muted" numberOfLines={2}>
-          {sub}
-        </T>
+          </Card>
+        </Section>
       ) : null}
-    </Card>
+
+    </Screen>
   );
 }

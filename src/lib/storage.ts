@@ -2,11 +2,21 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-/** Non-secret app data (cars, bookings cache, settings). Never throws. */
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Non-secret app data (the account snapshot, the offline queue, settings). Never throws.
+ * A saved settings object is laid over its defaults so a setting added in a later
+ * version still has a value; anything else (a list, a snapshot) comes back as saved.
+ */
 export async function loadJSON<T>(key: string, fallback: T): Promise<T> {
   try {
     const raw = await AsyncStorage.getItem(key);
-    return raw ? ({ ...fallback, ...JSON.parse(raw) } as T) : fallback;
+    if (!raw) return fallback;
+    const saved = JSON.parse(raw) as unknown;
+    if (Array.isArray(fallback)) return (Array.isArray(saved) ? saved : fallback) as T;
+    if (isPlainObject(fallback) && isPlainObject(saved)) return { ...fallback, ...saved } as T;
+    return (saved ?? fallback) as T;
   } catch {
     return fallback;
   }

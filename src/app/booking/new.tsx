@@ -1,49 +1,62 @@
+import * as Crypto from 'expo-crypto';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Briefcase, CircleCheck, House, MapPin } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { CircleCheck } from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { SlideFlow, type Step } from '@/components/SlideFlow';
-import { Button, Card, Chip, ChipRow, Field, Plate, Screen, Segmented, T } from '@/components/ui';
+import { Banner, Button, Card, Field, Plate, Screen, T } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle';
-import { serviceInfo, SERVICES } from '@/lib/catalogue';
-import { addDays, fmtDay, todayISO, weekday } from '@/lib/dates';
+import { useFeedback } from '@/components/feedback';
+import { messageOf } from '@/lib/core';
+import { fmtDay } from '@/lib/dates';
 import { tap } from '@/lib/device';
+import { servicePrice as priceText } from '@/lib/format';
 import { useSettings } from '@/lib/settings';
 import { useData } from '@/lib/store';
 import { radius, space } from '@/lib/theme';
-import type { Booking, ISODate, ServiceType } from '@/lib/types';
 
-/** Next 18 working days (Mon–Sat), starting tomorrow. Swap for live availability from Supabase when ready. */
-function nextDays(): ISODate[] {
-  const out: ISODate[] = [];
-  let d = addDays(todayISO(), 1);
-  while (out.length < 18) {
-    if (weekday(d) !== 'Sun') out.push(d);
-    d = addDays(d, 1);
-  }
-  return out;
-}
+const SKIP_CATEGORIES = new Set(['diagnostics']);
 
+/**
+ * Book a visit into Drive Precise's own diary: the car, the work, where it is
+ * and a day and start time that is actually free. One confirmed fixed-price
+ * service books itself; anything else is a request Brandon confirms.
+ */
 export default function NewBooking() {
   const params = useLocalSearchParams<{ vehicleId?: string; service?: string; notes?: string }>();
   const router = useRouter();
-  const data = useData();
+  const { toast } = useFeedback();
+  const { snapshot, publicData, loadPublic, run } = useData();
   const { colors, scale, settings } = useSettings();
-  const [vehicleId, setVehicleId] = useState<string | undefined>(params.vehicleId ?? (data.vehicles.length === 1 ? data.vehicles[0].id : undefined));
-  const [service, setService] = useState<ServiceType | undefined>(params.service as ServiceType | undefined);
-  const [date, setDate] = useState<ISODate | undefined>();
-  const [slot, setSlot] = useState<'AM' | 'PM'>('AM');
-  const [location, setLocation] = useState<Booking['location'] | undefined>(data.profile.homeAddress ? 'Home' : undefined);
-  const [address, setAddress] = useState('');
+  const vehicles = snapshot?.vehicles ?? [];
+  const [vehicleId, setVehicleId] = useState<string | undefined>(params.vehicleId || (vehicles.length === 1 ? vehicles[0].id : undefined));
+  const [services, setServices] = useState<string[]>(params.service ? params.service.split(',').filter(Boolean) : []);
+  const [date, setDate] = useState<string | undefined>();
+  const [slot, setSlot] = useState<string | undefined>();
+  const [address, setAddress] = useState(snapshot?.account.address ?? '');
+  const [postcode, setPostcode] = useState(snapshot?.account.postcode ?? '');
   const [notes, setNotes] = useState(params.notes ?? '');
-  const [done, setDone] = useState<Booking | null>(null);
-  const days = useMemo(() => nextDays(), []);
-  const car = vehicleId ? data.vehicle(vehicleId) : undefined;
-  const skipCar = !!params.vehicleId || data.vehicles.length === 1;
-  const skipService = !!params.service;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ confirmed: boolean } | null>(null);
+  // One key per visit to this screen: a retry after a dropped connection can't book twice.
+  const [key] = useState(() => Crypto.randomUUID());
 
-  if (data.vehicles.length === 0) {
+  useEffect(() => {
+    void loadPublic();
+    // Fresh availability each time the flow opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const offered = useMemo(() => (publicData?.services ?? []).filter((s) => !SKIP_CATEGORIES.has(s.category)), [publicData]);
+  const picked = offered.filter((s) => services.includes(s.slug));
+  const selfBooks = picked.length === 1 && picked[0].selfBookable && picked[0].pricingType === 'fixed' && picked[0].priceConfirmed;
+  const days = (publicData?.availability ?? []).filter((d) => d.slots.some((s) => s.available));
+  const day = days.find((d) => d.date === date);
+  const car = vehicles.find((v) => v.id === vehicleId);
+
+  if (vehicles.length === 0) {
     return (
       <Screen back title="Add a car first">
         <T color="muted">We need to know which car we’re looking after.</T>
@@ -53,19 +66,16 @@ export default function NewBooking() {
   }
 
   if (done) {
-    const c = data.vehicle(done.vehicleId);
     return (
-      <Screen
-        footer={<Button title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}
-      >
+      <Screen footer={<Button title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}>
         <View style={{ alignItems: 'center', gap: space.m, paddingTop: space.xxl * 2 }}>
           <CircleCheck size={64} color={colors.ok} />
           <T v="title" align="center">
-            Request sent
+            {done.confirmed ? 'You’re booked in' : 'Request sent'}
           </T>
           <T color="muted" align="center">
-            {serviceInfo(done.service).label} for {c ? vehicleName(c) : 'your car'} on {fmtDay(done.date, true)} ({done.slot === 'AM' ? 'morning' : 'afternoon'}).
-            We’ll confirm shortly — you’ll get a notification.
+            {car ? vehicleName(car) : 'Your car'} on {date ? fmtDay(date, true) : ''} from {slot}.{' '}
+            {done.confirmed ? 'We’ll let you know when we’re on the way.' : 'We’ll confirm shortly — you’ll get a notification.'}
           </T>
         </View>
       </Screen>
@@ -73,200 +83,128 @@ export default function NewBooking() {
   }
 
   const steps: Step[] = [];
-  if (!skipCar)
+  if (!params.vehicleId && vehicles.length > 1)
     steps.push({
       key: 'car',
       title: 'Which car?',
       hideNext: true,
       render: (next) => (
         <View style={{ gap: space.s }}>
-          {data.vehicles.map((v) => (
-            <Card
-              key={v.id}
-              onPress={() => {
-                setVehicleId(v.id);
-                next();
-              }}
-              label={`${vehicleName(v)}, ${v.registration}`}
-              style={{ borderColor: vehicleId === v.id ? colors.gold : colors.border, borderWidth: 2, gap: 6 }}
-            >
+          {vehicles.map((v) => (
+            <Card key={v.id} onPress={() => { setVehicleId(v.id); next(); }} label={`${vehicleName(v)}, ${v.registration}`} style={{ borderColor: vehicleId === v.id ? colors.gold : colors.border, borderWidth: 2, gap: 6 }}>
               <Plate reg={v.registration} />
               <T weight="700">{vehicleName(v)}</T>
-              <T v="small" color="muted">
-                {v.isFamily ? `Driven by ${v.driver}` : 'Your car'}
-              </T>
-            </Card>
-          ))}
-        </View>
-      ),
-    });
-  if (!skipService)
-    steps.push({
-      key: 'service',
-      title: 'What do you need?',
-      hideNext: true,
-      render: (next) => (
-        <View style={{ gap: space.s }}>
-          {SERVICES.map((s) => (
-            <Card
-              key={s.id}
-              onPress={() => {
-                setService(s.id);
-                next();
-              }}
-              label={`${s.label}. ${s.description} ${s.hours}`}
-              style={{ borderColor: service === s.id ? colors.gold : colors.border, borderWidth: 2, gap: 2 }}
-            >
-              <T weight="700">{s.label}</T>
-              <T v="small" color="muted">
-                {s.description}
-              </T>
-              <T v="small" color="gold" weight="600">
-                {s.hours}
-              </T>
+              {v.driverName ? <T v="small" color="muted">Driven by {v.driverName}</T> : null}
             </Card>
           ))}
         </View>
       ),
     });
   steps.push({
-    key: 'when',
-    title: 'When suits you?',
-    help: 'Pick a day and morning or afternoon. We’ll confirm the exact time.',
-    valid: !!date,
-    render: () => (
-      <View style={{ gap: space.l }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.s }} accessibilityLabel="Days">
-          {days.map((d, k) => {
-            const on = d === date;
-            const [wd, dn, mon] = fmtDay(d).split(' ');
+    key: 'service',
+    title: 'What needs doing?',
+    help: 'Choose one or more, or skip and tell us in your own words.',
+    render: () =>
+      !publicData ? (
+        <T color="muted">Loading the price list…</T>
+      ) : (
+        <View style={{ gap: space.s }}>
+          {offered.map((s) => {
+            const on = services.includes(s.slug);
             return (
-              <Pressable
-                key={d}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={`${fmtDay(d, true)}${k === 0 ? ', earliest' : ''}`}
-                onPress={() => {
-                  tap(settings.haptics);
-                  setDate(d);
-                }}
-                style={{
-                  width: 76,
-                  paddingVertical: space.m,
-                  borderRadius: radius.m,
-                  borderWidth: 2,
-                  borderColor: on ? colors.gold : colors.border,
-                  backgroundColor: on ? colors.gold : colors.surface,
-                  alignItems: 'center',
-                  gap: 2,
-                }}
+              <Card
+                key={s.slug}
+                onPress={() => { tap(settings.haptics); setServices(on ? services.filter((x) => x !== s.slug) : [...services, s.slug]); }}
+                label={`${s.name}. ${priceText(s)}. ${on ? 'Selected' : 'Not selected'}`}
+                style={{ borderColor: on ? colors.gold : colors.border, borderWidth: 2, gap: 2 }}
               >
-                <Text style={{ color: on ? colors.onGold : colors.muted, fontWeight: '700', fontSize: 13 * scale }}>{wd}</Text>
-                <Text style={{ color: on ? colors.onGold : colors.text, fontWeight: '900', fontSize: 26 * scale }}>{dn}</Text>
-                <Text style={{ color: on ? colors.onGold : colors.muted, fontSize: 13 * scale }}>{mon}</Text>
-              </Pressable>
+                <T weight="700">{s.name}</T>
+                {s.shortDescription ? <T v="small" color="muted" numberOfLines={2}>{s.shortDescription}</T> : null}
+                <T v="small" color="gold" weight="600">{priceText(s)}{s.selfBookable ? ' · books straight in' : ''}</T>
+              </Card>
             );
           })}
-        </ScrollView>
-        <Segmented
-          label="Time of day"
-          value={slot}
-          onChange={setSlot}
-          options={[
-            { value: 'AM', label: 'Morning 8–12' },
-            { value: 'PM', label: 'Afternoon 12–5' },
-          ]}
-        />
-      </View>
-    ),
-  });
-  steps.push({
-    key: 'where',
-    title: 'Where’s the car?',
-    help: 'We’re mobile — we come to you.',
-    valid: !!location && (location !== 'Other' || address.trim().length > 4) && (location !== 'Home' || !!data.profile.homeAddress || address.trim().length > 4),
-    render: () => (
-      <View style={{ gap: space.l }}>
-        <ChipRow>
-          <Chip label="Home" sub={data.profile.homeAddress} icon={House} grow selected={location === 'Home'} onPress={() => setLocation('Home')} />
-          <Chip label="Work" sub={data.profile.workAddress} icon={Briefcase} grow selected={location === 'Work'} onPress={() => setLocation('Work')} />
-          <Chip label="Somewhere else" icon={MapPin} grow selected={location === 'Other'} onPress={() => setLocation('Other')} />
-        </ChipRow>
-        {location === 'Other' || (location === 'Home' && !data.profile.homeAddress) || (location === 'Work' && !data.profile.workAddress) ? (
-          <Field label="Address or postcode" value={address} onChangeText={setAddress} autoComplete="street-address" placeholder="e.g. GU15 3AA" />
-        ) : null}
-      </View>
-    ),
+        </View>
+      ),
   });
   steps.push({
     key: 'notes',
     title: 'Anything we should know?',
-    help: 'Noises, warning lights, parking — anything helps.',
-    optional: true,
+    help: 'Noises, warning lights, parts you’ve bought, parking — anything helps.',
+    valid: services.length > 0 || notes.trim().length > 2,
+    render: () => <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="e.g. Knocking from the front left over bumps" style={{ minHeight: 110, textAlignVertical: 'top' }} />,
+  });
+  steps.push({
+    key: 'where',
+    title: 'Where will the car be?',
+    help: 'We’re mobile — we come to you.',
+    valid: address.trim().length > 4 && postcode.trim().length >= 5,
     render: () => (
-      <Field
-        label="Notes"
-        value={notes}
-        onChangeText={setNotes}
-        multiline
-        style={{ minHeight: 120, textAlignVertical: 'top', paddingTop: space.m }}
-        placeholder="e.g. Squeak from the front when braking"
-      />
+      <View style={{ gap: space.l }}>
+        <Field label="Address" value={address} onChangeText={setAddress} autoComplete="street-address" placeholder="House number and street" />
+        <Field label="Postcode" value={postcode} onChangeText={(t) => setPostcode(t.toUpperCase())} autoComplete="postal-code" autoCapitalize="characters" placeholder="GU15 3AA" />
+      </View>
     ),
   });
   steps.push({
-    key: 'review',
-    title: 'Check and send',
-    render: () => (
-      <Card style={{ gap: space.m }}>
-        {car ? (
-          <View style={{ gap: 4 }}>
-            <Plate reg={car.registration} />
-            <T weight="700">{vehicleName(car)}</T>
-          </View>
-        ) : null}
-        <Row k="Job" v={service ? serviceInfo(service).label : '—'} />
-        <Row k="When" v={date ? `${fmtDay(date, true)}, ${slot === 'AM' ? 'morning' : 'afternoon'}` : '—'} />
-        <Row
-          k="Where"
-          v={
-            location === 'Other' ? address : location === 'Home' ? data.profile.homeAddress || address : location === 'Work' ? data.profile.workAddress || address : '—'
-          }
-        />
-        {notes ? <Row k="Notes" v={notes} /> : null}
-        <T v="small" color="muted">
-          Nothing is charged now. If we find extra work, you’ll approve it in the app first.
-        </T>
-      </Card>
-    ),
+    key: 'when',
+    title: 'When suits you?',
+    help: selfBooks ? 'This one has a fixed price, so it books straight in.' : 'Pick a day and a start time. We’ll confirm it.',
+    valid: !!date && !!slot,
+    render: () =>
+      !publicData ? (
+        <T color="muted">Loading the diary…</T>
+      ) : days.length === 0 ? (
+        <Banner tone="warn" title="No free days showing" body={`Call ${publicData.business.phoneDisplay} and we’ll find a time.`} />
+      ) : (
+        <View style={{ gap: space.l }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.s }} accessibilityLabel="Days">
+            {days.map((d) => {
+              const on = d.date === date;
+              const [wd, dn, mon] = fmtDay(d.date).split(' ');
+              return (
+                <Pressable
+                  key={d.date}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={fmtDay(d.date, true)}
+                  onPress={() => { tap(settings.haptics); setDate(d.date); setSlot(undefined); }}
+                  style={{ width: 76, paddingVertical: space.m, borderRadius: radius.m, borderWidth: 2, borderColor: on ? colors.gold : colors.border, backgroundColor: on ? colors.gold : colors.surface, alignItems: 'center', gap: 2 }}
+                >
+                  <Text style={{ color: on ? colors.onGold : colors.muted, fontWeight: '700', fontSize: 13 * scale }}>{wd}</Text>
+                  <Text style={{ color: on ? colors.onGold : colors.text, fontWeight: '900', fontSize: 26 * scale }}>{dn}</Text>
+                  <Text style={{ color: on ? colors.onGold : colors.muted, fontSize: 13 * scale }}>{mon}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          {day ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }} accessibilityRole="radiogroup" accessibilityLabel="Start time">
+              {day.slots.map((s) => (
+                <Button key={s.time} title={s.available ? s.time : `${s.time} taken`} disabled={!s.available} variant={slot === s.time ? 'primary' : 'secondary'} compact onPress={() => setSlot(s.time)} />
+              ))}
+            </View>
+          ) : null}
+          {error ? <Banner tone="warn" title={error} /> : null}
+        </View>
+      ),
   });
 
-  return (
-    <SlideFlow
-      steps={steps}
-      onClose={() => router.back()}
-      finishLabel="Request booking"
-      onFinish={() => {
-        if (!vehicleId || !service || !date || !location) return;
-        const resolvedAddress =
-          location === 'Other' ? address : location === 'Home' ? data.profile.homeAddress || address : data.profile.workAddress || address;
-        if (location === 'Home' && !data.profile.homeAddress && address) data.updateProfile({ homeAddress: address });
-        if (location === 'Work' && !data.profile.workAddress && address) data.updateProfile({ workAddress: address });
-        setDone(data.requestBooking({ vehicleId, service, date, slot, location, address: resolvedAddress, notes: notes || undefined }));
-      }}
-    />
-  );
-}
+  const submit = async () => {
+    if (!vehicleId || !date || !slot) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await run<{ bookingId: string; confirmed?: boolean }>({ action: 'booking.request', vehicleId, services, work: notes || undefined, date, slot, address, postcode, idempotencyKey: key });
+      setDone({ confirmed: Boolean(result.confirmed) });
+    } catch (e) {
+      setError(messageOf(e));
+      toast(messageOf(e), 'info');
+      void loadPublic();
+    } finally {
+      setBusy(false);
+    }
+  };
 
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <View accessible accessibilityLabel={`${k}: ${v}`} style={{ flexDirection: 'row', gap: space.m }}>
-      <T color="muted" style={{ width: 64 }}>
-        {k}
-      </T>
-      <T weight="600" style={{ flex: 1 }}>
-        {v}
-      </T>
-    </View>
-  );
+  return <SlideFlow steps={steps} onClose={() => router.back()} onFinish={submit} finishLabel={selfBooks ? 'Book it' : 'Send request'} busy={busy} />;
 }

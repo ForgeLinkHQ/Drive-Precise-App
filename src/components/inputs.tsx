@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
-import { normaliseReg } from '@/lib/api';
+import { normaliseReg } from '@/lib/registration';
 import { addMonths, fmtDay, monthName, parts, todayISO, toISO } from '@/lib/dates';
 import { tap } from '@/lib/device';
 import { useSettings } from '@/lib/settings';

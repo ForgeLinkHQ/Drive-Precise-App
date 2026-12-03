@@ -1,238 +1,199 @@
 /**
- * App data: cars, bookings, repair quotes, Car Club. Kept locally for instant,
- * offline-friendly screens and written through to Supabase when it is configured.
+ * The customer's account, from the Drive Precise Control Centre.
+ *
+ * The last snapshot is kept on the phone so every screen opens instantly and
+ * still shows something in a car park with no signal. Changes go straight to
+ * the Control Centre; the few that are safe to send late are queued while
+ * offline (see outbox.ts) and sent as soon as the phone is back online.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 
 import { useAuth } from './auth';
-import { CLUB, OFFERS, tierAtLeast, tierFor } from './catalogue';
-import { addMonths, todayISO } from './dates';
-import { demoData, EMPTY_DATA, type AppData } from './demo';
-import { pullAll, remote } from './remote';
-import { computeDue } from './schedule';
+import type { CustomerAction, CustomerSnapshot, PublicSnapshot } from './contract';
+import { CoreError, fetchAccount, fetchPublic, messageOf, postAction } from './core';
+import { applyLocally, enqueue, isQueueable } from './outbox';
 import { loadJSON, removeKey, saveJSON } from './storage';
-import type { Booking, DueItem, DueKind, Quote, Vehicle } from './types';
 
-type Actions = {
-  addVehicle: (v: Vehicle) => void;
-  updateVehicle: (id: string, patch: Partial<Vehicle>) => void;
-  removeVehicle: (id: string) => void;
-  markDone: (vehicleId: string, kind: DueKind, opts?: { customId?: string; mileage?: number; date?: string }) => void;
-  requestBooking: (b: Omit<Booking, 'id' | 'status' | 'createdAt'>) => Booking;
-  cancelBooking: (id: string) => void;
-  answerQuote: (quoteId: string, decisions: Record<string, 'approved' | 'declined'>) => void;
-  joinClub: () => void;
-  redeemOffer: (offerId: string) => { ok: boolean; reason?: string };
-  addReferral: (name: string) => void;
-  updateProfile: (patch: Partial<AppData['profile']>) => void;
-  refresh: () => Promise<void>;
+type Ctx = {
+  snapshot: CustomerSnapshot | null;
+  publicData: PublicSnapshot | null;
+  ready: boolean;
+  /** A sentence for the banner when the screen is showing saved data. */
+  syncError: string | null;
+  pending: number;
+  /** Send anything queued, then fetch the latest. Resolves to the snapshot the screen will now show. */
+  refresh: () => Promise<CustomerSnapshot | null>;
+  loadPublic: () => Promise<PublicSnapshot | null>;
+  /**
+   * Send one change. Resolves to the action's result. Offline, a queueable
+   * change resolves with `{ queued: true }`; anything else rejects with a
+   * CoreError whose `offline` is true.
+   */
+  run: <T extends Record<string, unknown> = Record<string, unknown>>(action: CustomerAction) => Promise<T & { queued?: boolean }>;
   wipeLocal: () => Promise<void>;
 };
 
-type Ctx = AppData &
-  Actions & {
-    ready: boolean;
-    syncError: string | null;
-    due: DueItem[];
-    vehicle: (id: string) => Vehicle | undefined;
-  };
+/** One signed-in customer's data on this phone. `key` is whose it is. */
+type State = { key: string | null; snapshot: CustomerSnapshot | null; queue: CustomerAction[]; loaded: boolean };
+const EMPTY: State = { key: null, snapshot: null, queue: [], loaded: false };
+
+const waiting = (n: number) => (n ? `${n} change${n === 1 ? '' : 's'} waiting to send.` : null);
 
 const DataContext = createContext<Ctx | null>(null);
 
-export function uid(prefix = ''): string {
-  const r = () => Math.random().toString(36).slice(2, 10);
-  // RFC4122-ish v4 so it is valid as a Postgres uuid when synced
-  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-  return prefix ? `${prefix}-${r()}` : id;
-}
-
-function makeCode(name: string): string {
-  const base = (name || 'DRIVE').replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase() || 'DP';
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const tail = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-  return `${base}-${tail}`;
-}
-
 export function DataProvider({ children }: { children: ReactNode }) {
-  const { user, mode } = useAuth();
-  const key = user ? `dp.data.v1.${user.id}` : null;
-  // Data is tagged with the account it was loaded for, so a sign-out/sign-in never shows the wrong garage.
-  const [state, setState] = useState<{ key: string | null; data: AppData }>({ key: null, data: EMPTY_DATA });
+  const { user } = useAuth();
+  const snapshotKey = user ? `dp.snapshot.v2.${user.id}` : null;
+  const queueKey = user ? `dp.outbox.v1.${user.id}` : null;
+  const [state, setState] = useState<State>(EMPTY);
+  const [publicData, setPublicData] = useState<PublicSnapshot | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const data = key && state.key === key ? state.data : EMPTY_DATA;
-  const ready = !user || state.key === key;
-  const dataRef = useRef(data);
+  const latest = useRef<State>(EMPTY);
+  const syncing = useRef(false);
+
+  // Callbacks read the newest state from here rather than closing over a render's copy.
   useEffect(() => {
-    dataRef.current = data;
-  }, [data]);
+    latest.current = state;
+  }, [state]);
 
-  const commit = useCallback(
-    (fn: (d: AppData) => AppData) => {
-      setState((prev) => {
-        if (!key || prev.key !== key) return prev;
-        const next = fn(prev.data);
-        saveJSON(key, next);
-        return { key, data: next };
-      });
-    },
-    [key],
-  );
+  // Keep the phone's copy in step with what is shown.
+  useEffect(() => {
+    if (!state.loaded || !state.key || state.key !== snapshotKey || !queueKey) return;
+    if (state.snapshot) void saveJSON(snapshotKey, state.snapshot);
+    void saveJSON(queueKey, state.queue);
+  }, [state, snapshotKey, queueKey]);
 
-  const sync = useCallback((label: string, p: Promise<unknown>) => {
-    p.then(() => setSyncError(null)).catch(() => setSyncError(`Couldn’t save “${label}” online yet — it’s kept on this phone.`));
+  /** Send queued changes in order, stopping at the first one that can't reach the server. */
+  const flush = useCallback(async (queue: CustomerAction[]): Promise<CustomerAction[]> => {
+    let remaining = queue;
+    for (const action of queue) {
+      try {
+        await postAction(action);
+        remaining = remaining.slice(1);
+      } catch (error) {
+        if (error instanceof CoreError && error.offline) break;
+        // A change the server refuses (a car since removed, say) is dropped, not retried forever.
+        remaining = remaining.slice(1);
+      }
+    }
+    return remaining;
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!user || mode !== 'live') return;
-    try {
-      const fresh = await pullAll(user.id);
-      commit((d) => ({ ...d, ...fresh, profile: { ...d.profile, ...fresh.profile, name: fresh.profile.name || d.profile.name } }));
-      setSyncError(null);
-    } catch {
-      setSyncError('Showing saved details — couldn’t reach Drive Precise.');
-    }
-  }, [user, mode, commit]);
+  const sync = useCallback(
+    async (key: string): Promise<CustomerSnapshot | null> => {
+      const saved = latest.current.key === key ? latest.current.snapshot : null;
+      if (syncing.current) return saved;
+      syncing.current = true;
+      try {
+        const queue = latest.current.key === key ? latest.current.queue : [];
+        const remaining = queue.length ? await flush(queue) : queue;
+        const fetched = await fetchAccount();
+        // Anything queued while we were sending stays queued, behind what didn't go.
+        const nextQueue = remaining.concat(latest.current.key === key ? latest.current.queue.slice(queue.length) : []);
+        const shown = nextQueue.reduce(applyLocally, fetched);
+        setState((prev) => (prev.key === key ? { ...prev, snapshot: shown, queue: nextQueue } : prev));
+        setSyncError(waiting(nextQueue.length));
+        return shown;
+      } catch (error) {
+        setSyncError(error instanceof CoreError && error.offline ? 'Showing what was saved on this phone — no connection right now.' : messageOf(error));
+        return saved;
+      } finally {
+        syncing.current = false;
+      }
+    },
+    [flush],
+  );
 
+  // Load what was saved for this customer, then ask for the latest.
   useEffect(() => {
-    if (!user || !key) return;
+    if (!snapshotKey || !queueKey) return;
     let cancelled = false;
     (async () => {
-      const local = await loadJSON<AppData | null>(key, null as never);
+      const [snapshot, queue] = await Promise.all([loadJSON<CustomerSnapshot | null>(snapshotKey, null), loadJSON<CustomerAction[]>(queueKey, [])]);
       if (cancelled) return;
-      let loaded: AppData;
-      if (local && (local as AppData).vehicles) loaded = local as AppData;
-      else if (mode === 'demo') {
-        loaded = demoData(user.name || 'Sam');
-        saveJSON(key, loaded);
-      } else loaded = { ...EMPTY_DATA, profile: { name: user.name ?? '', email: user.email } };
-      setState({ key, data: loaded });
-      if (mode === 'live') refresh();
+      const loaded: State = { key: snapshotKey, snapshot, queue, loaded: true };
+      latest.current = loaded;
+      setState(loaded);
+      setSyncError(null);
+      await sync(snapshotKey);
     })();
     return () => {
       cancelled = true;
     };
-  }, [user, key, mode, refresh]);
+  }, [snapshotKey, queueKey, sync]);
 
-  const due = useMemo(() => {
-    const t = todayISO();
-    return data.vehicles.flatMap((v) => computeDue(v, t));
-  }, [data.vehicles]);
+  const refresh = useCallback(async () => (snapshotKey ? sync(snapshotKey) : null), [snapshotKey, sync]);
 
-  const actions: Actions = useMemo(
-    () => ({
-      addVehicle: (v) => {
-        commit((d) => ({ ...d, vehicles: [...d.vehicles.filter((x) => x.registration !== v.registration), v] }));
-        sync('your car', remote.upsertVehicle(v));
-      },
-      updateVehicle: (id, patch) => {
-        let updated: Vehicle | undefined;
-        commit((d) => ({
-          ...d,
-          vehicles: d.vehicles.map((v) => (v.id === id ? (updated = { ...v, ...patch, service: { ...v.service, ...patch.service } }) : v)),
-        }));
-        setTimeout(() => updated && sync('your car', remote.upsertVehicle(updated)), 0);
-      },
-      removeVehicle: (id) => {
-        commit((d) => ({ ...d, vehicles: d.vehicles.filter((v) => v.id !== id) }));
-        sync('removing the car', remote.deleteVehicle(id));
-      },
-      markDone: (vehicleId, kind, opts = {}) => {
-        const date = opts.date ?? todayISO();
-        const v = dataRef.current.vehicles.find((x) => x.id === vehicleId);
-        if (!v) return;
-        const patch: Partial<Vehicle> = {};
-        if (kind === 'service') {
-          patch.service = { ...v.service, lastDate: date, lastMileage: opts.mileage ?? v.service.lastMileage };
-          if (opts.mileage) Object.assign(patch, { mileage: opts.mileage, mileageRecordedAt: date });
-        } else if (kind === 'mot') patch.motExpiry = addMonths(v.motExpiry && v.motExpiry > date ? v.motExpiry : date, 12);
-        else if (kind === 'tax') patch.taxDue = addMonths(v.taxDue && v.taxDue > date ? v.taxDue : date, 12);
-        else if (kind === 'insurance') patch.insuranceRenewal = addMonths(v.insuranceRenewal ?? date, 12);
-        else if (kind === 'custom' && opts.customId) {
-          patch.custom = v.custom
-            .map((c) => (c.id === opts.customId ? (c.repeatMonths ? { ...c, dueDate: addMonths(date, c.repeatMonths) } : null) : c))
-            .filter(Boolean) as Vehicle['custom'];
+  // Back in the foreground: send anything queued and pick up changes made on the website or by Drive Precise.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void refresh();
+    });
+    return () => sub.remove();
+  }, [refresh]);
+
+  const run = useCallback(
+    async <T extends Record<string, unknown>>(action: CustomerAction): Promise<T & { queued?: boolean }> => {
+      const key = snapshotKey;
+      try {
+        const { result, snapshot } = await postAction<T>(action);
+        if (snapshot) setState((prev) => (prev.key === key ? { ...prev, snapshot: prev.queue.reduce(applyLocally, snapshot) } : prev));
+        else if (action.action === 'account.delete') setState((prev) => (prev.key === key ? { ...prev, snapshot: null, queue: [] } : prev));
+        return result;
+      } catch (error) {
+        const now = latest.current;
+        if (error instanceof CoreError && error.offline && isQueueable(action) && key && now.key === key && now.snapshot) {
+          const queue = enqueue(now.queue, action);
+          const next: State = { ...now, snapshot: applyLocally(now.snapshot, action), queue };
+          latest.current = next;
+          setState(next);
+          setSyncError(waiting(queue.length));
+          return { queued: true } as T & { queued?: boolean };
         }
-        actions.updateVehicle(vehicleId, patch);
-      },
-      requestBooking: (b) => {
-        const booking: Booking = { ...b, id: uid(), status: 'requested', createdAt: todayISO() };
-        commit((d) => ({ ...d, bookings: [booking, ...d.bookings] }));
-        sync('your booking', remote.requestBooking(booking));
-        return booking;
-      },
-      cancelBooking: (id) => {
-        commit((d) => ({ ...d, bookings: d.bookings.map((b) => (b.id === id ? { ...b, status: 'cancelled' } : b)) }));
-        sync('the cancellation', remote.cancelBooking(id));
-      },
-      answerQuote: (quoteId, decisions) => {
-        let answered: Quote | undefined;
-        commit((d) => ({
-          ...d,
-          quotes: d.quotes.map((q) =>
-            q.id === quoteId
-              ? (answered = { ...q, status: 'answered', items: q.items.map((i) => ({ ...i, decision: decisions[i.id] ?? 'declined' })) })
-              : q,
-          ),
-        }));
-        setTimeout(() => answered && sync('your repair decision', remote.answerQuote(answered)), 0);
-      },
-      joinClub: () => {
-        commit((d) => ({
-          ...d,
-          club: {
-            ...d.club,
-            joined: true,
-            joinedAt: todayISO(),
-            points: d.club.points + CLUB.joinBonus,
-            referralCode: d.club.referralCode || makeCode(d.profile.name),
-          },
-        }));
-        if (mode === 'live') {
-          remote
-            .joinClub()
-            .then((row) => {
-              if (row) commit((d) => ({ ...d, club: { ...d.club, referralCode: String(row.referral_code), points: Number(row.points) } }));
-            })
-            .catch(() => setSyncError('Couldn’t join the club online yet — try again shortly.'));
-        }
-      },
-      redeemOffer: (offerId) => {
-        const d = dataRef.current;
-        const offer = OFFERS.find((o) => o.id === offerId);
-        if (!offer) return { ok: false, reason: 'Offer not found' };
-        const { tier } = tierFor(d.club.points);
-        if (!tierAtLeast(tier, offer.minTier)) return { ok: false, reason: `This one is for ${offer.minTier} members` };
-        if (d.club.points < offer.pointsCost) return { ok: false, reason: `You need ${offer.pointsCost - d.club.points} more points` };
-        if (d.club.redeemed.includes(offerId)) return { ok: false, reason: 'Already claimed' };
-        commit((x) => ({ ...x, club: { ...x.club, points: x.club.points - offer.pointsCost, redeemed: [...x.club.redeemed, offerId] } }));
-        sync('your offer', remote.redeemOffer(offerId));
-        return { ok: true };
-      },
-      addReferral: (name) => {
-        commit((d) => ({ ...d, referrals: [{ id: uid(), name, status: 'invited', createdAt: todayISO() }, ...d.referrals] }));
-        sync('your referral', remote.addReferral(name));
-      },
-      updateProfile: (patch) => {
-        let next: AppData['profile'] | undefined;
-        commit((d) => ({ ...d, profile: (next = { ...d.profile, ...patch }) }));
-        setTimeout(() => next && sync('your details', remote.updateProfile(next)), 0);
-      },
-      refresh,
-      wipeLocal: async () => {
-        if (key) await removeKey(key);
-        setState({ key, data: EMPTY_DATA });
-      },
-    }),
-    [commit, sync, refresh, key, mode],
+        throw error;
+      }
+    },
+    [snapshotKey],
   );
 
-  const value = useMemo<Ctx>(
-    () => ({ ...data, ...actions, ready, syncError, due, vehicle: (id) => data.vehicles.find((v) => v.id === id) }),
-    [data, actions, ready, syncError, due],
-  );
+  const loadPublic = useCallback(async () => {
+    try {
+      const data = await fetchPublic();
+      setPublicData(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
 
-  return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
+  const wipeLocal = useCallback(async () => {
+    if (snapshotKey) await removeKey(snapshotKey);
+    if (queueKey) await removeKey(queueKey);
+    latest.current = EMPTY;
+    setState(EMPTY);
+    setSyncError(null);
+  }, [snapshotKey, queueKey]);
+
+  const current = state.key === snapshotKey ? state : EMPTY;
+
+  return (
+    <DataContext.Provider
+      value={{
+        snapshot: current.snapshot,
+        publicData,
+        ready: !user || (current.loaded && (current.snapshot !== null || syncError !== null)),
+        syncError,
+        pending: current.queue.length,
+        refresh,
+        loadPublic,
+        run,
+        wipeLocal,
+      }}
+    >
+      {children}
+    </DataContext.Provider>
+  );
 }
 
 export function useData(): Ctx {

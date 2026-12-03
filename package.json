@@ -48,8 +48,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/lib/__tests__/*.test.ts",
     "export:web": "expo export --platform web",
-    "lint": "expo lint",
-    "preview:web": "rm -rf dist && DP_PREVIEW=1 expo export --platform web --output-dir dist && python3 scripts/build-preview.py dist dist/preview.html"
+    "lint": "expo lint"
   },
   "private": true
 }

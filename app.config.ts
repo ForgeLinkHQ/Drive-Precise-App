@@ -6,7 +6,11 @@ import type { ExpoConfig } from 'expo/config';
  * Values that differ per environment come from env vars so nothing secret
  * or business-specific is hard-coded. See docs/LAUNCH.md for the full list.
  */
-const DOMAIN = process.env.DP_DOMAIN ?? 'driveprecise.co.uk'; // the website you own — used for passkeys
+// The website. Its /.well-known files (served by drive-precise-website) tie this app to it for
+// passkeys and for opening emailed /account links in the app. Both the bare domain and www are listed
+// because a link can arrive on either.
+const DOMAIN = process.env.DP_DOMAIN ?? 'driveprecise.co.uk';
+const HOSTS = [DOMAIN, `www.${DOMAIN}`];
 const BUNDLE_ID = process.env.DP_BUNDLE_ID ?? 'uk.co.driveprecise.app';
 const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID;
 
@@ -23,10 +27,10 @@ const config: ExpoConfig = {
     bundleIdentifier: BUNDLE_ID,
     supportsTablet: true,
     usesAppleSignIn: true,
-    associatedDomains: [`webcredentials:${DOMAIN}`, `applinks:${DOMAIN}`],
+    associatedDomains: HOSTS.flatMap((host) => [`webcredentials:${host}`, `applinks:${host}`]),
     infoPlist: {
       NSFaceIDUsageDescription:
-        'Drive Precise uses Face ID to unlock the app and to confirm repair approvals.',
+        'Drive Precise uses Face ID to unlock the app and to confirm when you approve a quote.',
       ITSAppUsesNonExemptEncryption: false,
     },
   },
@@ -44,7 +48,7 @@ const config: ExpoConfig = {
       {
         action: 'VIEW',
         autoVerify: true,
-        data: [{ scheme: 'https', host: DOMAIN, pathPrefix: '/app' }],
+        data: HOSTS.map((host) => ({ scheme: 'https', host, pathPrefix: '/account' })),
         category: ['BROWSABLE', 'DEFAULT'],
       },
     ],
@@ -55,18 +59,17 @@ const config: ExpoConfig = {
     bundler: 'metro',
   },
   plugins: [
-    // DP_PREVIEW=1 bundles every screen into one file for the single-page web preview
-    ['expo-router', process.env.DP_PREVIEW ? { asyncRoutes: { web: false } } : {}],
+    'expo-router',
     'expo-secure-store',
     'expo-apple-authentication',
     'expo-web-browser',
     [
       'expo-local-authentication',
-      { faceIDPermission: 'Drive Precise uses Face ID to unlock the app and confirm repair approvals.' },
+      { faceIDPermission: 'Drive Precise uses Face ID to unlock the app and to confirm when you approve a quote.' },
     ],
     [
       'expo-notifications',
-      { color: '#D4AF37', defaultChannel: 'reminders', enableBackgroundRemoteNotifications: false },
+      { color: '#D4AF37', defaultChannel: 'default', enableBackgroundRemoteNotifications: false },
     ],
   ],
   extra: {

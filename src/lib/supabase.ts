@@ -3,21 +3,26 @@ import { Platform } from 'react-native';
 
 import { secureSessionStorage } from './storage';
 
+/**
+ * Sign-in is the Drive Precise Control Centre's Supabase Auth — the same
+ * accounts as the website's /account. The app never reads tables with this
+ * client; everything goes through the Control Centre's /api/customer.
+ */
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+const publishableKey = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
-/** True when a real backend is configured. Without it the app runs on demo data. */
-export const backendConfigured = Boolean(url && anonKey);
+/** True when this build is connected to the Control Centre. */
+export const backendConfigured = Boolean(url && publishableKey && process.env.EXPO_PUBLIC_CORE_API_URL);
 
 export const supabase: SupabaseClient | null = backendConfigured
-  ? createClient(url!, anonKey!, {
+  ? createClient(url!, publishableKey!, {
       auth: {
         storage: secureSessionStorage,
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: Platform.OS === 'web',
         flowType: 'pkce',
-        // Passkeys are beta in Supabase Auth (May 2026) and need an explicit opt-in.
+        // Passkeys are beta in Supabase Auth and need an explicit opt-in.
         experimental: { passkey: true },
       },
     })

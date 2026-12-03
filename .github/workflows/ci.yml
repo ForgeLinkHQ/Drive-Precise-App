@@ -5,9 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# The app has no backend of its own: accounts, cars, bookings, quotes, reports
+# and the Car Club live in the Drive Precise Control Centre
+# (ForgeLinkHQ/budget-accounting-forgelink), whose CI tests the API this app calls.
 jobs:
   app:
-    name: App — typecheck, lint, tests
+    name: App — typecheck, lint, tests, web export
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,42 +22,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
-
-  functions:
-    name: Edge functions — Deno check and tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: supabase/functions
-    steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-      - run: deno check vehicle-lookup/index.ts notify-customer/index.ts delete-account/index.ts
-      - run: deno test --allow-env
-
-  database:
-    name: Database — migration and RLS scenario
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
+      - name: Web export (proves every route bundles)
+        run: npm run export:web
         env:
-          # Throwaway database that lives only for this job, so it uses trust auth with no credentials.
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      PGHOST: localhost
-      PGUSER: postgres
-    steps:
-      - uses: actions/checkout@v4
-      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/supabase_shim.sql
-      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261203000000_init.sql
-      - name: RLS scenario (the last statement is expected to fail with "Not enough points")
-        run: |
-          psql -f supabase/tests/rls_scenario.sql 2>&1 | tee out.txt
-          grep -q "Not enough points" out.txt
-          ! grep -q "ERROR" <(grep -v "Not enough points" out.txt)
+          EXPO_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci
+          EXPO_PUBLIC_CORE_API_URL: https://control.example.com

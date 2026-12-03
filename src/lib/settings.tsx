@@ -3,7 +3,6 @@ import { AccessibilityInfo, useColorScheme } from 'react-native';
 
 import { loadJSON, saveJSON } from './storage';
 import { dark, highContrast, light, type Palette } from './theme';
-import type { ReminderPrefs } from './types';
 
 export type Settings = {
   appearance: 'system' | 'light' | 'dark';
@@ -12,7 +11,6 @@ export type Settings = {
   reduceMotion: 'system' | 'on' | 'off';
   haptics: boolean;
   appLock: boolean;
-  reminders: ReminderPrefs;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,12 +20,6 @@ export const DEFAULT_SETTINGS: Settings = {
   reduceMotion: 'system',
   haptics: true,
   appLock: false,
-  reminders: {
-    enabled: true,
-    leadDays: [30, 7, 1],
-    hour: 9,
-    kinds: { mot: true, tax: true, insurance: true, service: true, custom: true },
-  },
 };
 
 type Ctx = {
@@ -51,7 +43,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     loadJSON(KEY, DEFAULT_SETTINGS).then((s) => {
-      setSettings({ ...DEFAULT_SETTINGS, ...s, reminders: { ...DEFAULT_SETTINGS.reminders, ...s.reminders } });
+      setSettings({ ...DEFAULT_SETTINGS, ...s });
       setReady(true);
     });
     AccessibilityInfo.isReduceMotionEnabled().then(setSystemReduceMotion).catch(() => {});

@@ -10,7 +10,8 @@ import { Button, T } from '@/components/ui';
 import { setUnlocked, useUnlocked } from '@/lib/applock';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { biometricName, confirmIdentity } from '@/lib/device';
-import { addTapListener, clearReminders, registerPushToken, syncReminders } from '@/lib/notifications';
+import { addTapListener, registerPush } from '@/lib/notifications';
+import { routeForPath } from '@/lib/outbox';
 import { SettingsProvider, useSettings } from '@/lib/settings';
 import { DataProvider, useData } from '@/lib/store';
 import { space } from '@/lib/theme';
@@ -36,7 +37,7 @@ const LOCK_AFTER_MS = 60_000;
 
 function Shell() {
   const { colors, isDark, settings, ready: settingsReady } = useSettings();
-  const { user, loading, mode } = useAuth();
+  const { user, loading } = useAuth();
   const data = useData();
   const router = useRouter();
   const unlocked = useUnlocked();
@@ -60,21 +61,17 @@ function Shell() {
     if (locked) unlock();
   }, [locked, unlock]);
 
-  // Keep phone reminders in step with the cars and preferences
+  // Register this phone for reminders and updates once signed in and loaded.
+  const { run, snapshot } = data;
+  const hasAccount = Boolean(snapshot);
   useEffect(() => {
-    if (!user) {
-      clearReminders().catch(() => {});
-      return;
-    }
-    if (!data.ready) return;
-    syncReminders(data.vehicles, settings.reminders, data.bookings).catch(() => {});
-  }, [user, data.ready, data.vehicles, data.bookings, settings.reminders]);
-  useEffect(() => {
-    if (user && mode === 'live') registerPushToken();
-  }, [user, mode]);
+    if (user && hasAccount) registerPush(run).catch(() => {});
+    // Once per sign-in; `run` changes with every snapshot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, hasAccount]);
 
-  // Tapping a reminder opens the right screen
-  useEffect(() => addTapListener((url) => router.push(url as never)), [router]);
+  // Tapping a notification opens the right screen
+  useEffect(() => addTapListener((path) => router.push(routeForPath(path) as never)), [router]);
 
   if (loading || !settingsReady) {
     return (
@@ -107,9 +104,9 @@ function Shell() {
           <Stack.Screen name="reminder" options={{ presentation: 'fullScreenModal' }} />
           <Stack.Screen name="booking/new" options={{ presentation: 'fullScreenModal' }} />
           <Stack.Screen name="booking/[id]" />
-          <Stack.Screen name="repairs/[id]" />
+          <Stack.Screen name="quote/[id]" />
+          <Stack.Screen name="report/[id]" />
           <Stack.Screen name="refer" />
-          <Stack.Screen name="family" />
         </Stack.Protected>
         <Stack.Protected guard={!user} redirectTo="/">
           <Stack.Screen name="sign-in" />

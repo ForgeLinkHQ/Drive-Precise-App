@@ -32,10 +32,15 @@ export async function biometricName(): Promise<BiometricKind> {
   }
 }
 
-/** Ask for Face ID / fingerprint (falls back to the phone passcode). Resolves true when it's them. */
+/**
+ * Ask for Face ID / fingerprint (falls back to the phone passcode). Resolves true when it's them.
+ * A phone with no screen lock at all has nothing to ask, so it resolves true rather than
+ * locking the customer out of approving work or deleting their account.
+ */
 export async function confirmIdentity(reason: string): Promise<boolean> {
   if (Platform.OS === 'web') return true;
   try {
+    if ((await LocalAuthentication.getEnrolledLevelAsync()) === LocalAuthentication.SecurityLevel.NONE) return true;
     const res = await LocalAuthentication.authenticateAsync({ promptMessage: reason, cancelLabel: 'Cancel' });
     return res.success;
   } catch {

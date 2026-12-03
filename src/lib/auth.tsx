@@ -1,6 +1,7 @@
 /**
  * Sign-in: Apple, Google, passkey (Face ID / fingerprint) and a 6-digit email code.
- * All go through Supabase Auth. Without a backend configured the app offers a demo account.
+ * All go through the Control Centre's Supabase Auth, so the account is the same
+ * one the customer uses on the website.
  */
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
@@ -11,7 +12,6 @@ import { Platform } from 'react-native';
 import * as Passkeys from 'react-native-passkeys';
 
 import { setUnlocked } from './applock';
-import { loadJSON, removeKey, saveJSON } from './storage';
 import { backendConfigured, supabase } from './supabase';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -19,12 +19,12 @@ WebBrowser.maybeCompleteAuthSession();
 export type AuthUser = { id: string; name?: string; email?: string };
 
 type Ctx = {
-  mode: 'demo' | 'live';
+  /** False when this build was made without the Control Centre's addresses. */
+  configured: boolean;
   user: AuthUser | null;
   loading: boolean;
   canApple: boolean;
   canPasskey: boolean;
-  signInDemo: (name?: string) => Promise<void>;
   signInWithApple: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithPasskey: () => Promise<void>;
@@ -40,16 +40,15 @@ type Ctx = {
 export class AuthCancelled extends Error {}
 
 const AuthContext = createContext<Ctx | null>(null);
-const DEMO_KEY = 'dp.demoUser';
 
 function needBackend(): never {
-  throw new Error('Sign-in needs the Drive Precise server. Use “Explore the demo” for now.');
+  throw new Error('This build isn’t connected to Drive Precise. Please update the app.');
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const mode: Ctx['mode'] = backendConfigured ? 'live' : 'demo';
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [loading, setLoading] = useState(true);
+  // With no backend there is no session to wait for.
+  const [loading, setLoading] = useState(Boolean(supabase));
   const [canApple, setCanApple] = useState(false);
 
   useEffect(() => {
@@ -57,13 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((ok) => setCanApple(ok && Platform.OS === 'ios'))
       .catch(() => setCanApple(false));
 
-    if (!supabase) {
-      loadJSON<{ user: AuthUser | null }>(DEMO_KEY, { user: null }).then((s) => {
-        setUser(s.user);
-        setLoading(false);
-      });
-      return;
-    }
+    if (!supabase) return;
     supabase.auth.getSession().then(({ data }) => {
       const u = data.session?.user;
       setUser(u ? { id: u.id, email: u.email ?? undefined, name: (u.user_metadata?.full_name as string) ?? undefined } : null);
@@ -86,17 +79,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
 
     return {
-      mode,
+      configured: backendConfigured,
       user,
       loading,
       canApple,
       canPasskey,
-
-      async signInDemo(name = 'Sam') {
-        const u = { id: 'demo', name, email: 'sam@example.com' };
-        await saveJSON(DEMO_KEY, { user: u });
-        setUser(u);
-      },
 
       async signInWithApple() {
         if (!supabase) needBackend();
@@ -190,12 +177,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       async signOut() {
         if (supabase) await supabase.auth.signOut();
-        await removeKey(DEMO_KEY);
         setUnlocked(false);
         setUser(null);
       },
     };
-  }, [mode, user, loading, canApple]);
+  }, [user, loading, canApple]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

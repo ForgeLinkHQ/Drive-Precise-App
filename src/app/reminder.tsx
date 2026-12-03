@@ -1,4 +1,4 @@
-/** Set or change a date: MOT, tax, insurance, last service, or the customer's own reminder. */
+/** Set or change a date — MOT, tax, insurance, last service — or add the customer's own reminder. */
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -8,45 +8,56 @@ import { DatePick } from '@/components/inputs';
 import { SlideFlow, type Step } from '@/components/SlideFlow';
 import { Chip, ChipRow, Field, Plate, Stepper, T } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle';
+import { messageOf } from '@/lib/core';
 import { addMonths, todayISO } from '@/lib/dates';
-import { useData, uid } from '@/lib/store';
+import { useData } from '@/lib/store';
 import { space } from '@/lib/theme';
-import type { DueKind, ISODate } from '@/lib/types';
+import type { CustomerAction, DueKind, ISODate } from '@/lib/types';
 
-const PRESETS = ['Tyres', 'Cambelt', 'Brake fluid', 'Air con re-gas', 'Breakdown cover', 'Warranty ends', 'Parking permit', 'Winter check'];
+const PRESETS = ['Tyres', 'Cambelt', 'Brake fluid', 'Wiper blades', 'Breakdown cover', 'Warranty ends', 'Parking permit', 'Winter check'];
+const REPEATS: { label: string; months: number | null }[] = [
+  { label: 'Just once', months: null },
+  { label: 'Every year', months: 12 },
+  { label: 'Every 2 years', months: 24 },
+];
 
 export default function ReminderEditor() {
-  const p = useLocalSearchParams<{ vehicleId: string; kind: DueKind; customId?: string }>();
+  const p = useLocalSearchParams<{ vehicleId: string; kind?: DueKind }>();
   const router = useRouter();
-  const data = useData();
+  const { snapshot, run } = useData();
   const { toast } = useFeedback();
-  const v = data.vehicle(p.vehicleId);
-  const kind = (p.kind ?? 'custom') as DueKind;
-  const existing = v?.custom.find((c) => c.id === p.customId);
-  const today = todayISO();
+  const v = snapshot?.vehicles.find((x) => x.id === p.vehicleId);
+  const kind: DueKind = p.kind ?? 'custom';
+  const today = (snapshot?.today ?? todayISO()) as ISODate;
 
-  const initialDate =
-    kind === 'mot' ? v?.motExpiry : kind === 'tax' ? v?.taxDue : kind === 'insurance' ? v?.insuranceRenewal : kind === 'service' ? v?.service.lastDate : existing?.dueDate;
-  const [date, setDate] = useState<ISODate | undefined>(initialDate);
+  const initialDate = kind === 'mot' ? v?.motDue : kind === 'tax' ? v?.taxDue : kind === 'insurance' ? v?.insuranceDue : kind === 'service' ? v?.lastServiceDate : null;
+  const [date, setDate] = useState<ISODate | undefined>(initialDate ?? undefined);
   const [insurer, setInsurer] = useState(v?.insurer ?? '');
-  const [miles, setMiles] = useState(v?.service.lastMileage ?? 0);
-  const [title, setTitle] = useState(existing?.title ?? '');
-  const [repeat, setRepeat] = useState<number | undefined>(existing?.repeatMonths);
+  const [miles, setMiles] = useState(v?.lastServiceMileage ?? 0);
+  const [title, setTitle] = useState('');
+  const [repeat, setRepeat] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
   if (!v) return null;
 
-  const save = () => {
+  const save = async () => {
     if (!date) return;
-    if (kind === 'mot') data.updateVehicle(v.id, { motExpiry: date, source: v.source === 'dvla' ? 'dvla' : v.source });
-    else if (kind === 'tax') data.updateVehicle(v.id, { taxDue: date, taxStatus: 'Taxed' });
-    else if (kind === 'insurance') data.updateVehicle(v.id, { insuranceRenewal: date, insurer: insurer || undefined });
-    else if (kind === 'service') data.updateVehicle(v.id, { service: { ...v.service, lastDate: date, lastMileage: miles || undefined } });
-    else {
-      const item = { id: existing?.id ?? uid('r'), title: title.trim(), dueDate: date, repeatMonths: repeat };
-      data.updateVehicle(v.id, { custom: existing ? v.custom.map((c) => (c.id === existing.id ? item : c)) : [...v.custom, item] });
+    let action: CustomerAction;
+    if (kind === 'mot') action = { action: 'vehicle.update', id: v.id, patch: { motDue: date } };
+    else if (kind === 'tax') action = { action: 'vehicle.update', id: v.id, patch: { taxDue: date } };
+    else if (kind === 'insurance') action = { action: 'vehicle.update', id: v.id, patch: { insuranceDue: date, insurer: insurer.trim() || null } };
+    else if (kind === 'service') action = { action: 'vehicle.update', id: v.id, patch: { lastServiceDate: date, lastServiceMileage: miles || null } };
+    else action = { action: 'reminder.add', vehicleId: v.id, title: title.trim(), dueDate: date, repeatMonths: repeat };
+    setBusy(true);
+    try {
+      const res = await run(action);
+      toast(res.queued ? 'Saved — we’ll sync it when you’re back online' : 'Saved — reminders updated');
+      router.back();
+    } catch (e) {
+      toast(messageOf(e), 'info');
+    } finally {
+      setBusy(false);
     }
-    toast('Saved — reminders updated');
-    router.back();
   };
 
   const header = (
@@ -67,13 +78,13 @@ export default function ReminderEditor() {
       <View style={{ gap: space.l }}>
         {header}
         <DatePick value={date} onChange={setDate} from={past ? addMonths(today, -23) : undefined} months={past ? 24 : 14} max={past ? today : undefined} />
-        {kind === 'insurance' ? <Field label="Insurer (optional)" value={insurer} onChangeText={setInsurer} autoCapitalize="words" /> : null}
+        {kind === 'insurance' ? <Field label="Insurer (optional)" value={insurer} onChangeText={setInsurer} autoCapitalize="words" maxLength={60} /> : null}
       </View>
     ),
   });
 
   let steps: Step[];
-  if (kind === 'mot') steps = [dateStep('When does the MOT run out?', 'It’s on your MOT certificate.')];
+  if (kind === 'mot') steps = [dateStep('When does the MOT run out?', 'It’s on your MOT certificate, or check gov.uk.')];
   else if (kind === 'tax') steps = [dateStep('When is the tax due?', 'Check the DVLA reminder letter or your bank statement.')];
   else if (kind === 'insurance') steps = [dateStep('When does the insurance renew?', 'It’s on your policy documents or renewal email.')];
   else if (kind === 'service')
@@ -89,44 +100,43 @@ export default function ReminderEditor() {
     ];
   else
     steps = [
-      ...(existing
-        ? []
-        : [
-            {
-              key: 'what',
-              title: 'What should we remind you about?',
-              valid: title.trim().length > 1,
-              render: (next: () => void) => (
-                <View style={{ gap: space.l }}>
-                  {header}
-                  <ChipRow>
-                    {PRESETS.map((x) => (
-                      <Chip key={x} label={x} selected={title === x} onPress={() => { setTitle(x); next(); }} />
-                    ))}
-                  </ChipRow>
-                  <Field label="Or type your own" value={PRESETS.includes(title) ? '' : title} onChangeText={setTitle} placeholder="e.g. Renew parking permit" />
-                </View>
-              ),
-            } as Step,
-          ]),
-      dateStep(existing ? `When is “${existing.title}” due?` : 'When is it due?', 'We’ll remind you ahead of time.'),
+      {
+        key: 'what',
+        title: 'What should we remind you about?',
+        valid: title.trim().length > 1,
+        render: (next) => (
+          <View style={{ gap: space.l }}>
+            {header}
+            <ChipRow>
+              {PRESETS.map((x) => (
+                <Chip
+                  key={x}
+                  label={x}
+                  selected={title === x}
+                  onPress={() => {
+                    setTitle(x);
+                    next();
+                  }}
+                />
+              ))}
+            </ChipRow>
+            <Field label="Or type your own" value={PRESETS.includes(title) ? '' : title} onChangeText={setTitle} placeholder="e.g. Renew parking permit" maxLength={80} />
+          </View>
+        ),
+      },
+      dateStep('When is it due?', 'We’ll remind you ahead of time.'),
       {
         key: 'repeat',
         title: 'Does it repeat?',
-        hideNext: false,
         render: () => (
           <ChipRow>
-            {[
-              { l: 'Just once', v: undefined },
-              { l: 'Every year', v: 12 },
-              { l: 'Every 2 years', v: 24 },
-            ].map((o) => (
-              <Chip key={o.l} label={o.l} grow selected={repeat === o.v} onPress={() => setRepeat(o.v)} />
+            {REPEATS.map((o) => (
+              <Chip key={o.label} label={o.label} grow selected={repeat === o.months} onPress={() => setRepeat(o.months)} />
             ))}
           </ChipRow>
         ),
       },
     ];
 
-  return <SlideFlow steps={steps} onClose={() => router.back()} onFinish={save} finishLabel="Save" />;
+  return <SlideFlow steps={steps} onClose={() => router.back()} onFinish={save} finishLabel="Save" busy={busy} />;
 }

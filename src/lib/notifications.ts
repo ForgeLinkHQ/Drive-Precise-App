@@ -1,18 +1,16 @@
 /**
- * Reminders on the phone. The care engine (schedule.ts) decides *what* and *when*;
- * this file hands that plan to the OS as local notifications, so reminders fire even
- * offline. The server (supabase/functions/send-reminders) sends a daily push as a backup
- * and for changes made by the garage.
+ * Notifications. The Control Centre decides what is owed and when — MOT, tax,
+ * insurance and service reminders, booking confirmations, "on my way", quotes
+ * and reports — and sends them as push notifications to the tokens registered
+ * here (and by email). One sender for the app and the website means a customer
+ * is never reminded twice or by two different rules.
  */
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { todayISO } from './dates';
-import { remote } from './remote';
-import { planNotifications } from './schedule';
-import type { Booking, ReminderPrefs, Vehicle } from './types';
+import type { CustomerAction } from './contract';
 
 const native = Platform.OS === 'ios' || Platform.OS === 'android';
 
@@ -29,15 +27,20 @@ if (native) {
 
 export async function ensureChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
-  await Notifications.setNotificationChannelAsync('reminders', {
-    name: 'Car care reminders',
-    description: 'MOT, tax, insurance and service reminders',
+  await Notifications.setNotificationChannelAsync('default', {
+    name: 'Drive Precise',
+    description: 'Reminders, bookings, quotes and reports',
     // eslint-disable-next-line import/namespace -- exported via `export *` from NotificationChannelManager.types
     importance: Notifications.AndroidImportance.HIGH,
   });
 }
 
 export type PermissionResult = 'granted' | 'denied' | 'unsupported';
+
+export async function permissionStatus(): Promise<PermissionResult> {
+  if (!native) return 'unsupported';
+  return (await Notifications.getPermissionsAsync()).granted ? 'granted' : 'denied';
+}
 
 export async function requestPermission(): Promise<PermissionResult> {
   if (!native) return 'unsupported';
@@ -48,48 +51,41 @@ export async function requestPermission(): Promise<PermissionResult> {
   return asked.granted ? 'granted' : 'denied';
 }
 
-/** Replace every scheduled reminder with a fresh plan. Safe to call often. */
-export async function syncReminders(vehicles: Vehicle[], prefs: ReminderPrefs, bookings: Booking[] = []): Promise<number> {
-  if (!native) return 0;
-  const perm = await Notifications.getPermissionsAsync();
-  await Notifications.cancelAllScheduledNotificationsAsync();
-  if (!perm.granted || !prefs.enabled) return 0;
-  const plan = planNotifications(vehicles, prefs, new Date(), todayISO(), bookings);
-  for (const p of plan) {
-    await Notifications.scheduleNotificationAsync({
-      identifier: p.id,
-      content: { title: p.title, body: p.body, data: { url: p.url } },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: p.fireAt, channelId: 'reminders' },
-    });
-  }
-  return plan.length;
+/**
+ * Hand this device's push token to the Control Centre. Needs a development or
+ * store build (not Expo Go) and notification permission; quietly does nothing
+ * without them, because email still reaches the customer.
+ */
+export async function registerPush(run: (action: CustomerAction) => Promise<unknown>): Promise<string | null> {
+  if (!native || !Device.isDevice) return null;
+  if (!(await Notifications.getPermissionsAsync()).granted) return null;
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  if (!projectId) return null;
+  await ensureChannel();
+  const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+  await run({ action: 'push.register', token, platform: Platform.OS === 'ios' ? 'ios' : 'android' });
+  return token;
 }
 
-/** Clear every scheduled reminder (sign-out, account deletion). */
-export async function clearReminders(): Promise<void> {
-  if (!native) return;
-  await Notifications.cancelAllScheduledNotificationsAsync();
-}
-
-/** Register for server push (needs a development or store build, not Expo Go). */
-export async function registerPushToken(): Promise<void> {
+/** Stop pushes to this device (sign-out). */
+export async function unregisterPush(run: (action: CustomerAction) => Promise<unknown>): Promise<void> {
   if (!native || !Device.isDevice) return;
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  if (!projectId) return;
   try {
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
-    if (!projectId) return;
-    const token = await Notifications.getExpoPushTokenAsync({ projectId });
-    await remote.savePushToken(token.data, Platform.OS);
+    const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    await run({ action: 'push.unregister', token });
   } catch {
-    // push is a backup channel — local reminders still work
+    // Signing out still signs out; the server also drops tokens Expo reports dead.
   }
 }
 
-/** Open the right screen when a reminder is tapped. */
-export function addTapListener(onUrl: (url: string) => void): () => void {
+/** Open the right screen when a notification is tapped. `path` is the website-style path the server sends. */
+export function addTapListener(onPath: (path: string) => void): () => void {
   if (!native) return () => {};
-  const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-    const url = r.notification.request.content.data?.url;
-    if (typeof url === 'string') onUrl(url);
+  const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+    const path = response.notification.request.content.data?.path;
+    if (typeof path === 'string') onPath(path);
   });
   return () => sub.remove();
 }

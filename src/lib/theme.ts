@@ -1,9 +1,11 @@
 /**
- * Steel & gold — matches the Drive Precise invoices.
+ * Navy and blue — the same family as the website, so the app, the site and the
+ * emails read as one business. (The palette keys keep their original names:
+ * `gold` is the accent fill, `goldText` the accent as text.)
  * Every text/background pair below is at least WCAG AA (4.5:1); status colours
  * are always paired with an icon and words, never colour alone.
  */
-import type { DueStatus } from './types';
+import type { DueStatus } from './contract';
 
 export type Palette = {
   bg: string;
@@ -26,40 +28,40 @@ export type Palette = {
 };
 
 export const dark: Palette = {
-  bg: '#0E1116',
-  surface: '#171B22',
-  surface2: '#212733',
-  border: '#343C4A',
-  text: '#F2F4F7',
-  muted: '#AEB7C4',
-  gold: '#D4AF37',
-  onGold: '#14110A',
-  goldText: '#E2C25A',
+  bg: '#0E1424',
+  surface: '#161E33',
+  surface2: '#1F2A44',
+  border: '#33415F',
+  text: '#F2F5FA',
+  muted: '#AEB9CC',
+  gold: '#5B95F2',
+  onGold: '#0A1020',
+  goldText: '#8DB6FF',
   ok: '#5BD39A',
   soon: '#F5C451',
   overdue: '#FF8A80',
-  unknown: '#9DB4FF',
-  focus: '#E2C25A',
+  unknown: '#B4C6FF',
+  focus: '#8DB6FF',
   plate: '#F7D117',
   plateText: '#111111',
   scrim: 'rgba(0,0,0,0.6)',
 };
 
 export const light: Palette = {
-  bg: '#F3F4F6',
+  bg: '#F4F6FA',
   surface: '#FFFFFF',
-  surface2: '#EBEEF2',
-  border: '#CDD3DB',
-  text: '#12161C',
-  muted: '#4A5361',
-  gold: '#C9A227',
-  onGold: '#14110A',
-  goldText: '#7A5C00',
+  surface2: '#E9EDF4',
+  border: '#CBD3E0',
+  text: '#121A2E',
+  muted: '#4A5468',
+  gold: '#1F3B7A',
+  onGold: '#FFFFFF',
+  goldText: '#1F4F9E',
   ok: '#17703F',
   soon: '#8A5A00',
   overdue: '#B42318',
   unknown: '#2F4FB0',
-  focus: '#7A5C00',
+  focus: '#1F4F9E',
   plate: '#F7D117',
   plateText: '#111111',
   scrim: 'rgba(0,0,0,0.45)',

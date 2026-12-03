@@ -1,96 +1,102 @@
 import { useRouter } from 'expo-router';
-import { CalendarCheck, CalendarX, Repeat } from 'lucide-react-native';
+import { CalendarCheck, CalendarX, FileText, Repeat } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Button, Card, Empty, Screen, Section, Segmented, StatusPill, T } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle';
-import { BOOKING_STATUS as STATUS_TEXT, serviceInfo } from '@/lib/catalogue';
-import { fmtDate, fmtDay, todayISO } from '@/lib/dates';
+import { fmtDay } from '@/lib/dates';
+import { gbp } from '@/lib/format';
+import { useSettings } from '@/lib/settings';
 import { useData } from '@/lib/store';
 import { space } from '@/lib/theme';
+import type { CustomerBooking } from '@/lib/types';
 
+const OPEN: CustomerBooking['status'][] = ['requested', 'awaiting_date', 'confirmed', 'on_the_way', 'in_progress'];
+
+/** Every visit and every quote, and the quickest way to book the same again. */
 export default function Bookings() {
   const router = useRouter();
-  const data = useData();
+  const { colors } = useSettings();
+  const { snapshot } = useData();
   const [tab, setTab] = useState<'upcoming' | 'history'>('upcoming');
-  const today = todayISO();
-  const upcoming = data.bookings
-    .filter((b) => ['requested', 'confirmed', 'in-progress'].includes(b.status) && b.date >= today)
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
-  const history = data.bookings
-    .filter((b) => !upcoming.includes(b))
-    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (!snapshot) return <Screen title="Bookings">{null}</Screen>;
+
+  const upcoming = snapshot.bookings.filter((b) => OPEN.includes(b.status));
+  const history = snapshot.bookings.filter((b) => !OPEN.includes(b.status));
   const list = tab === 'upcoming' ? upcoming : history;
-  const spent = history.filter((b) => b.status === 'completed').reduce((s, b) => s + (b.priceGBP ?? 0), 0);
-  const last = history.find((b) => b.status === 'completed');
+  const last = history.find((b) => b.status === 'completed' && b.services.length);
+  const car = (id: string | null) => snapshot.vehicles.find((v) => v.id === id);
 
   return (
     <Screen title="Bookings" subtitle="Book, rebook and see every visit">
       <Button title="Book a visit" icon={CalendarCheck} onPress={() => router.push('/booking/new')} />
       {last ? (
         <Button
-          title={`Rebook: ${serviceInfo(last.service).short}`}
+          title="Book the same again"
           icon={Repeat}
           variant="secondary"
           style={{ marginTop: space.s }}
-          hint={`Same job for ${data.vehicle(last.vehicleId) ? vehicleName(data.vehicle(last.vehicleId)!) : 'the same car'}`}
-          onPress={() => router.push({ pathname: '/booking/new', params: { vehicleId: last.vehicleId, service: last.service } })}
+          hint={`${last.work} for ${car(last.vehicleId) ? vehicleName(car(last.vehicleId)!) : 'the same car'}`}
+          onPress={() => router.push({ pathname: '/booking/new', params: { vehicleId: last.vehicleId ?? '', service: last.services.join(',') } })}
         />
       ) : null}
 
-      <Section>
+      {snapshot.quotes.length ? (
+        <Section title="Quotes">
+          {snapshot.quotes.map((q) => (
+            <Card key={q.id} onPress={() => router.push(`/quote/${q.id}`)} label={`Quote ${q.reference}, ${gbp(q.total)}, ${q.canDecide ? 'waiting for you' : q.status.replace('_', ' ')}`}>
+              <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
+                <FileText size={22} color={colors.goldText} />
+                <View style={{ flex: 1 }}>
+                  <T weight="700">
+                    Quote {q.reference} · {gbp(q.total)}
+                  </T>
+                  <T v="small" color="muted">
+                    {car(q.vehicleId) ? `${car(q.vehicleId)!.registration} · ` : ''}
+                    {q.canDecide ? 'Waiting for your decision' : q.status === 'part_approved' ? 'Partly approved' : q.status.charAt(0).toUpperCase() + q.status.slice(1)}
+                  </T>
+                </View>
+                {q.canDecide ? <StatusPill status="soon" text="Decide" /> : null}
+              </View>
+            </Card>
+          ))}
+        </Section>
+      ) : null}
+
+      <View style={{ marginTop: space.xl }}>
         <Segmented
-          label="Which bookings"
+          label="Show"
           value={tab}
           onChange={setTab}
           options={[
             { value: 'upcoming', label: `Upcoming (${upcoming.length})` },
-            { value: 'history', label: `History (${history.length})` },
+            { value: 'history', label: 'History' },
           ]}
         />
-      </Section>
+      </View>
 
-      <Section>
-        {list.length === 0 ? (
-          <Empty
-            icon={tab === 'upcoming' ? CalendarCheck : CalendarX}
-            title={tab === 'upcoming' ? 'Nothing booked' : 'No past visits yet'}
-            body={tab === 'upcoming' ? 'Book a service, MOT prep or repair in under a minute.' : 'Every visit with Drive Precise will be listed here.'}
-          />
-        ) : (
-          list.map((b) => {
-            const car = data.vehicle(b.vehicleId);
-            const st = STATUS_TEXT[b.status];
+      {list.length === 0 ? (
+        <Empty icon={tab === 'upcoming' ? CalendarCheck : CalendarX} title={tab === 'upcoming' ? 'Nothing booked' : 'No past visits yet'} body={tab === 'upcoming' ? 'We come to you — book a visit and pick a day.' : undefined} />
+      ) : (
+        <Section>
+          {list.map((b) => {
+            const c = car(b.vehicleId);
             return (
-              <Card
-                key={b.id}
-                onPress={() => router.push(`/booking/${b.id}`)}
-                label={`${serviceInfo(b.service).label}, ${fmtDay(b.date, true)}, ${car ? vehicleName(car) : ''}. ${st.text}${b.priceGBP ? `. £${b.priceGBP}` : ''}`}
-              >
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.m }}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <T weight="700">{serviceInfo(b.service).label}</T>
-                    <T v="small" color="muted">
-                      {tab === 'upcoming' ? `${fmtDay(b.date)} · ${b.slot === 'AM' ? 'Morning' : 'Afternoon'}` : fmtDate(b.date)}
-                      {car ? ` · ${vehicleName(car)}` : ''}
-                    </T>
-                  </View>
-                  {b.priceGBP ? <T weight="800">£{b.priceGBP}</T> : null}
-                </View>
+              <Card key={b.id} onPress={() => router.push(`/booking/${b.id}`)} label={`${b.statusLabel}. ${b.work}`}>
+                <T weight="700">{b.date ? `${fmtDay(b.date)}${b.slot ? ` · ${b.slot}` : ''}` : b.requestedDate ? `Asked for ${fmtDay(b.requestedDate)}${b.requestedSlot ? ` · ${b.requestedSlot}` : ''}` : 'Date to agree'}</T>
+                <T v="small" color="muted" numberOfLines={2}>
+                  {c ? `${c.registration} · ` : ''}
+                  {b.work}
+                </T>
                 <View style={{ marginTop: space.s }}>
-                  <StatusPill status={st.tone} text={st.text} />
+                  <StatusPill status={b.status === 'cancelled' ? 'unknown' : b.status === 'requested' || b.status === 'awaiting_date' ? 'soon' : 'ok'} text={b.statusLabel} />
                 </View>
               </Card>
             );
-          })
-        )}
-      </Section>
-      {tab === 'history' && spent ? (
-        <T v="small" color="muted" align="center" style={{ marginTop: space.l }}>
-          £{spent.toLocaleString('en-GB')} spent with Drive Precise across {history.filter((b) => b.status === 'completed').length} visits
-        </T>
-      ) : null}
+          })}
+        </Section>
+      )}
     </Screen>
   );
 }

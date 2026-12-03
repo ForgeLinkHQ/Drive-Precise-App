@@ -1,17 +1,18 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { Bell, CalendarCheck, Car, Fingerprint, Mail, Sparkles } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { Banner, Button, Field, Gap, Screen, T } from '@/components/ui';
 import { AuthCancelled, useAuth } from '@/lib/auth';
-import { BUSINESS } from '@/lib/catalogue';
 import { useSettings } from '@/lib/settings';
+import { useData } from '@/lib/store';
 import { radius, space } from '@/lib/theme';
 
 export default function SignIn() {
   const auth = useAuth();
   const { colors, isDark } = useSettings();
+  const { publicData, loadPublic } = useData();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
@@ -34,6 +35,14 @@ export default function SignIn() {
   };
 
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const business = publicData?.business ?? null;
+
+  // The business details and coverage come from the Control Centre, so they are never out of date in the app.
+  useEffect(() => {
+    if (auth.configured) void loadPublic();
+    // Once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.configured]);
 
   return (
     <Screen>
@@ -41,7 +50,7 @@ export default function SignIn() {
         <View
           accessible
           accessibilityRole="header"
-          accessibilityLabel={`${BUSINESS.name}. ${BUSINESS.tagline}.`}
+          accessibilityLabel={`Drive Precise. ${business?.descriptor ?? 'Mobile car servicing and repairs'}.`}
           style={{ gap: space.s }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
@@ -71,23 +80,15 @@ export default function SignIn() {
 
         <Gap h={space.xl} />
 
-        {auth.mode === 'demo' ? (
-          <>
-            <Banner
-              title="Preview mode"
-              body="Sign-in switches on once the Drive Precise server is connected. Explore everything with a demo account now."
-            />
-            <Gap />
-            <Button title="Explore the demo" onPress={run('demo', () => auth.signInDemo('Sam'))} loading={busy === 'demo'} />
-            <Gap h={space.xl} />
-            <T v="small" color="muted" align="center">
-              Sign-in options in the live app
-            </T>
-            <Gap h={space.s} />
-          </>
+        {!auth.configured ? (
+          <Banner
+            tone="warn"
+            title="This build can’t sign in"
+            body="It was made without the Drive Precise server’s address. Install the app from the App Store or Google Play, or use your account on the website."
+          />
         ) : null}
 
-        <View style={{ gap: space.m, opacity: auth.mode === 'demo' ? 0.55 : 1 }}>
+        <View style={{ gap: space.m, display: auth.configured ? 'flex' : 'none' }}>
           {Platform.OS === 'ios' && auth.canApple ? (
             <AppleAuthentication.AppleAuthenticationButton
               buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
@@ -165,9 +166,14 @@ export default function SignIn() {
         ) : null}
 
         <Gap h={space.xl} />
-        <T v="tiny" color="muted" align="center">
-          {BUSINESS.legalName} · Company no. {BUSINESS.companyNumber} · {BUSINESS.area}
+        <T v="small" color="muted" align="center">
+          The same account works on the Drive Precise website. Already booked with us? Sign in with the email we have for you and your cars will be here.
         </T>
+        {business ? (
+          <T v="tiny" color="muted" align="center" style={{ marginTop: space.s }}>
+            {[business.legalName, business.companyNumber ? `Company no. ${business.companyNumber}` : null, business.descriptor].filter(Boolean).join(' · ')}
+          </T>
+        ) : null}
       </View>
     </Screen>
   );
