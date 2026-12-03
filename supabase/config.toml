@@ -1,0 +1,44 @@
+# Supabase project config for the Drive Precise customer app.
+# `supabase start` for local dev; `supabase link` + `supabase db push` + `supabase functions deploy` for production.
+project_id = "drive-precise"
+
+[auth]
+site_url = "https://driveprecise.co.uk"
+additional_redirect_urls = ["driveprecise://auth/callback", "exp://**"]
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+# 6-digit codes typed into the app (no magic links)
+otp_length = 6
+otp_expiry = 900
+
+[auth.external.apple]
+enabled = true
+client_id = "env(APPLE_SERVICES_ID)"   # for native iOS sign-in, put the app bundle id here
+secret = "env(APPLE_SECRET)"
+
+[auth.external.google]
+enabled = true
+client_id = "env(GOOGLE_CLIENT_ID)"
+secret = "env(GOOGLE_SECRET)"
+
+# Passkeys (beta in Supabase Auth). rp_id must be a domain you own and serve
+# /.well-known/apple-app-site-association and /.well-known/assetlinks.json from.
+[auth.passkey]
+enabled = true
+
+[auth.webauthn]
+rp_display_name = "Drive Precise"
+rp_id = "driveprecise.co.uk"
+rp_origins = ["https://driveprecise.co.uk"]
+
+[functions.vehicle-lookup]
+verify_jwt = true
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.notify-customer]
+# called by a database webhook with a shared secret, not a user token
+verify_jwt = false

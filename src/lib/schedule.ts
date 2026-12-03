@@ -1,7 +1,7 @@
 /**
  * The care engine: turns a vehicle's records into dated, ranked "what's due" items
  * and a reminder plan. Pure functions — no React, no I/O — so it is unit tested
- * and can run unchanged in the Supabase reminder function.
+ * and can be reused server-side (e.g. a future email digest).
  */
 import { addDays, addMonths, daysBetween, isValidISO, minISO } from './dates';
 import { estimateAnnualMileage, estimateCurrentMileage } from './mileage';
