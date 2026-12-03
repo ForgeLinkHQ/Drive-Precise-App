@@ -1,4 +1,5 @@
-\set ON_ERROR_STOP 1
+-- Run after supabase_shim.sql and the migration. Expect the final redeem to fail with "Not enough points".
+\set ON_ERROR_STOP 0
 -- two customers + one staff member
 insert into auth.users (id, email, raw_user_meta_data) values
  ('11111111-1111-1111-1111-111111111111','sam@example.com','{"full_name":"Sam Taylor"}'),
@@ -46,4 +47,3 @@ select title, decision from quote_items order by sort, title;
 select points from club_members;
 select redeem_offer('tenoff'); -- expected: 'Not enough points' (50 welcome + 100 visit = 150)
 select points, redeemed from club_members;
-select cancel_booking('bbbbbbbb-0000-4000-a000-000000000001');

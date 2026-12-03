@@ -105,7 +105,7 @@ export function serviceDue(v: Vehicle, today: ISODate): DueItem {
 export function computeDue(v: Vehicle, today: ISODate): DueItem[] {
   const out = [motDue(v, today), taxDue(v, today), insuranceDue(v, today), serviceDue(v, today)];
   for (const c of v.custom) {
-    out.push(item(v, 'custom', c.title, isValidISO(c.dueDate) ? c.dueDate : null, today, 'Your reminder', 'book', `:${c.id}`));
+    out.push(item(v, 'custom', c.title, isValidISO(c.dueDate) ? c.dueDate : null, today, c.repeatMonths ? `Your reminder · every ${c.repeatMonths} months` : 'Your reminder', 'renew', `:${c.id}`));
   }
   return out;
 }

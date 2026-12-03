@@ -10,6 +10,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { Platform } from 'react-native';
 import * as Passkeys from 'react-native-passkeys';
 
+import { setUnlocked } from './applock';
 import { loadJSON, removeKey, saveJSON } from './storage';
 import { backendConfigured, supabase } from './supabase';
 
@@ -29,6 +30,9 @@ type Ctx = {
   signInWithPasskey: () => Promise<void>;
   registerPasskey: () => Promise<void>;
   sendEmailCode: (email: string) => Promise<void>;
+  /** Only for the App Store / Play reviewer account (EXPO_PUBLIC_REVIEW_EMAIL). */
+  isReviewEmail: (email: string) => boolean;
+  signInReviewer: (email: string, password: string) => Promise<void>;
   verifyEmailCode: (email: string, code: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -167,6 +171,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
       },
 
+      isReviewEmail(email) {
+        const review = process.env.EXPO_PUBLIC_REVIEW_EMAIL;
+        return !!review && email.trim().toLowerCase() === review.toLowerCase();
+      },
+
+      async signInReviewer(email, password) {
+        if (!supabase) needBackend();
+        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) throw new Error('That password didn’t work.');
+      },
+
       async verifyEmailCode(email, code) {
         if (!supabase) needBackend();
         const { error } = await supabase.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: 'email' });
@@ -176,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async signOut() {
         if (supabase) await supabase.auth.signOut();
         await removeKey(DEMO_KEY);
+        setUnlocked(false);
         setUser(null);
       },
     };

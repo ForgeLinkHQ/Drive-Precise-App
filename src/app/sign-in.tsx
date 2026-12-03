@@ -18,6 +18,8 @@ export default function SignIn() {
   const [email, setEmail] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const reviewer = auth.isReviewEmail(email);
 
   const run = (key: string, fn: () => Promise<void>) => async () => {
     setError(null);
@@ -121,15 +123,22 @@ export default function SignIn() {
                 placeholder="you@example.com"
                 help="We’ll email you a 6-digit code. No password needed."
               />
-              <Button
-                title="Email me a code"
-                disabled={!validEmail}
-                loading={busy === 'email'}
-                onPress={run('email', async () => {
-                  await auth.sendEmailCode(email);
-                  setCodeSent(true);
-                })}
-              />
+              {reviewer ? (
+                <>
+                  <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" />
+                  <Button title="Sign in" disabled={!password} loading={busy === 'review'} onPress={run('review', () => auth.signInReviewer(email, password))} />
+                </>
+              ) : (
+                <Button
+                  title="Email me a code"
+                  disabled={!validEmail}
+                  loading={busy === 'email'}
+                  onPress={run('email', async () => {
+                    await auth.sendEmailCode(email);
+                    setCodeSent(true);
+                  })}
+                />
+              )}
             </View>
           ) : (
             <View style={{ gap: space.m }}>

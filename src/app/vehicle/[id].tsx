@@ -43,16 +43,24 @@ export default function VehicleDetail() {
     if (d.action === 'book') {
       router.push({ pathname: '/booking/new', params: { vehicleId: v.id, service: serviceForKind(d.kind) } });
     } else if (d.action === 'renew') {
+      const customId = d.key.split(':')[2];
+      const custom = v.custom.find((c) => c.id === customId);
+      const name = d.kind === 'custom' ? d.title : KIND_LABEL[d.kind];
       const ok = await confirm({
-        title: `${KIND_LABEL[d.kind]} renewed?`,
-        body: `We’ll move the next ${KIND_LABEL[d.kind].toLowerCase()} reminder on by a year. You can change the date any time.`,
-        confirm: 'Yes, it’s renewed',
+        title: d.kind === 'custom' ? `${name} done?` : `${name} renewed?`,
+        body:
+          d.kind === 'custom'
+            ? custom?.repeatMonths
+              ? `We’ll remind you again in ${custom.repeatMonths} months.`
+              : 'This reminder will be cleared.'
+            : `We’ll move the next ${name.toLowerCase()} reminder on by a year. You can change the date any time.`,
+        confirm: d.kind === 'custom' ? 'Yes, done' : 'Yes, it’s renewed',
         cancel: 'Change the date instead',
       });
       if (ok) {
-        data.markDone(v.id, d.kind);
-        toast(`${KIND_LABEL[d.kind]} updated`);
-      } else router.push({ pathname: '/reminder', params: { vehicleId: v.id, kind: d.kind } });
+        data.markDone(v.id, d.kind, { customId });
+        toast(`${name} updated`);
+      } else router.push({ pathname: '/reminder', params: { vehicleId: v.id, kind: d.kind, customId: customId ?? '' } });
     } else {
       router.push({ pathname: '/reminder', params: { vehicleId: v.id, kind: d.kind, customId: d.key.split(':')[2] ?? '' } });
     }

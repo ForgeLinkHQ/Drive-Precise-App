@@ -15,7 +15,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from 'lucide-react-native';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -447,7 +447,8 @@ export function ToggleRow({ label, sub, value, onChange }: { label: string; sub?
         value={value}
         onValueChange={onChange}
         trackColor={{ true: colors.gold, false: colors.border }}
-        thumbColor={Platform.OS === 'android' ? colors.surface : undefined}
+        thumbColor="#FFFFFF"
+        {...(Platform.OS === 'web' ? ({ activeThumbColor: '#FFFFFF' } as object) : {})}
         importantForAccessibility="no-hide-descendants"
         accessibilityElementsHidden
       />
@@ -536,6 +537,8 @@ export function Stepper({ value, onChange, step, label, suffix }: { value: numbe
         onChangeText={(t) => onChange(Number(t.replace(/\D/g, '')) || 0)}
         style={{
           flex: 1,
+          minWidth: 0,
+          width: 0, // lets flex shrink it on web too
           height: 64,
           borderRadius: radius.m,
           borderWidth: 2,
@@ -708,7 +711,7 @@ export function Empty({ icon: Icon, title, body, action }: { icon: LucideIcon; t
 /** Fades content in unless the user prefers reduced motion. */
 export function FadeIn({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
   const { reduceMotion } = useSettings();
-  const v = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const [v] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
   useEffect(() => {
     if (reduceMotion) return;
     Animated.timing(v, { toValue: 1, duration: 260, delay, useNativeDriver: Platform.OS !== 'web' }).start();

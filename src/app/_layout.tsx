@@ -1,12 +1,13 @@
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Lock } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { FeedbackProvider } from '@/components/feedback';
 import { Button, T } from '@/components/ui';
+import { setUnlocked, useUnlocked } from '@/lib/applock';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { biometricName, confirmIdentity } from '@/lib/device';
 import { addTapListener, clearReminders, registerPushToken, syncReminders } from '@/lib/notifications';
@@ -38,30 +39,26 @@ function Shell() {
   const { user, loading, mode } = useAuth();
   const data = useData();
   const router = useRouter();
-  const [locked, setLocked] = useState(false);
+  const unlocked = useUnlocked();
   const [bioName, setBioName] = useState<string | null>(null);
   const hiddenAt = useRef<number | null>(null);
+  const locked = settings.appLock && !!user && Platform.OS !== 'web' && !unlocked;
 
-  // App lock with Face ID / fingerprint
+  // App lock with Face ID / fingerprint: ask on open, and again after a while in the background
   useEffect(() => {
     biometricName().then(setBioName);
-  }, []);
-  useEffect(() => {
-    if (!settings.appLock || !user || Platform.OS === 'web') return;
-    setLocked(true);
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'background') hiddenAt.current = Date.now();
-      if (s === 'active' && hiddenAt.current && Date.now() - hiddenAt.current > LOCK_AFTER_MS) setLocked(true);
+      if (s === 'active' && hiddenAt.current && Date.now() - hiddenAt.current > LOCK_AFTER_MS) setUnlocked(false);
     });
     return () => sub.remove();
-  }, [settings.appLock, user]);
+  }, []);
+  const unlock = useCallback(async () => {
+    if (await confirmIdentity('Unlock Drive Precise')) setUnlocked(true);
+  }, []);
   useEffect(() => {
     if (locked) unlock();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locked]);
-  const unlock = async () => {
-    if (await confirmIdentity('Unlock Drive Precise')) setLocked(false);
-  };
+  }, [locked, unlock]);
 
   // Keep phone reminders in step with the cars and preferences
   useEffect(() => {

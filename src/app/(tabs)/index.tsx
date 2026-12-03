@@ -110,7 +110,7 @@ export default function Home() {
             </View>
             <StatusPill status={top.status} text={top.status === 'unknown' ? 'Needs a date' : relDays(top.daysLeft)} big />
             <Button
-              title={top.action === 'book' ? 'Book with Drive Precise' : top.action === 'renew' ? 'Mark as renewed' : 'Add the date'}
+              title={top.action === 'book' ? 'Book with Drive Precise' : top.action === 'renew' ? 'Update the date' : 'Add the date'}
               icon={top.action === 'book' ? CalendarCheck : undefined}
               onPress={() => act(top)}
             />
@@ -160,7 +160,7 @@ export default function Home() {
       {vehicles.length ? (
         <Section title="Your cars">
           {vehicles.map((v) => (
-            <VehicleCard key={v.id} v={v} items={due.filter((d) => d.vehicleId === v.id)} onPress={() => router.push(`/vehicle/${v.id}`)} />
+            <VehicleCard key={v.id} v={v} items={due.filter((d) => d.vehicleId === v.id)} onPress={() => router.push(`/vehicle/${v.id}`)} bookings={bookings} />
           ))}
         </Section>
       ) : null}

@@ -1,8 +1,8 @@
 import { Bell, ChevronRight, ClipboardCheck, Landmark, Shield, Wrench, type LucideIcon } from 'lucide-react-native';
 import { View } from 'react-native';
 
-import { fmtDate, fmtDay, relDays, shortDays } from '@/lib/dates';
-import { KIND_LABEL, worstStatus } from '@/lib/schedule';
+import { fmtDate, fmtDay, relDays, shortDays, todayISO } from '@/lib/dates';
+import { coveringBooking, KIND_LABEL, worstStatus } from '@/lib/schedule';
 import { useSettings } from '@/lib/settings';
 import { space, statusWord } from '@/lib/theme';
 import type { Booking, DueItem, DueKind, Vehicle } from '@/lib/types';
@@ -23,11 +23,22 @@ export function vehicleName(v: Vehicle): string {
 }
 
 /** Garage/Home card: plate, name, who drives it and four at-a-glance statuses. */
-export function VehicleCard({ v, items, onPress }: { v: Vehicle; items: DueItem[]; onPress: () => void }) {
+export function VehicleCard({ v, items, onPress, bookings = [] }: { v: Vehicle; items: DueItem[]; onPress: () => void; bookings?: Booking[] }) {
   const { colors } = useSettings();
+  const today = todayISO();
   const core = (['mot', 'tax', 'insurance', 'service'] as DueKind[]).map((k) => items.find((i) => i.kind === k)!).filter(Boolean);
-  const worst = worstStatus(core);
-  const summary = core.map((i) => `${KIND_LABEL[i.kind]} ${i.status === 'unknown' ? 'needs a date' : relDays(i.daysLeft)}`).join(', ');
+  const booked = (i: DueItem) => coveringBooking(i, bookings, today);
+  const worst = worstStatus(core.filter((i) => !booked(i)));
+  const pillText = (i: DueItem) => {
+    const b = booked(i);
+    if (b) return `${KIND_LABEL[i.kind]} booked ${fmtDay(b.date).split(' ').slice(1).join(' ')}`;
+    if (i.kind === 'tax' && i.action === 'none') return 'Tax SORN';
+    if (i.status === 'unknown') return `${KIND_LABEL[i.kind]} date?`;
+    return `${KIND_LABEL[i.kind]} ${shortDays(i.daysLeft)}`;
+  };
+  const summary = core
+    .map((i) => `${KIND_LABEL[i.kind]} ${booked(i) ? 'booked in' : i.status === 'unknown' ? 'needs a date' : relDays(i.daysLeft)}`)
+    .join(', ');
   return (
     <Card onPress={onPress} label={`${vehicleName(v)}, ${v.registration}. ${statusWord(worst)}. ${summary}`} hint="Opens this car">
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
@@ -44,9 +55,9 @@ export function VehicleCard({ v, items, onPress }: { v: Vehicle; items: DueItem[
         {core.map((i) => (
           <StatusPill
             key={i.key}
-            status={i.status}
-            text={`${KIND_LABEL[i.kind]} ${i.kind === 'tax' && i.action === 'none' ? 'SORN' : shortDays(i.daysLeft)}`}
-            label={`${KIND_LABEL[i.kind]}: ${i.status === 'unknown' ? 'needs a date' : relDays(i.daysLeft)}`}
+            status={booked(i) ? 'ok' : i.status}
+            text={pillText(i)}
+            label={`${KIND_LABEL[i.kind]}: ${booked(i) ? 'booked in with Drive Precise' : i.status === 'unknown' ? 'needs a date' : relDays(i.daysLeft)}`}
           />
         ))}
       </View>

@@ -35,6 +35,8 @@
   "devDependencies": {
     "@types/node": "^22.20.7",
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   },
@@ -45,7 +47,9 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/lib/__tests__/*.test.ts",
-    "export:web": "expo export --platform web"
+    "export:web": "expo export --platform web",
+    "lint": "expo lint",
+    "preview:web": "rm -rf dist && DP_PREVIEW=1 expo export --platform web --output-dir dist && python3 scripts/build-preview.py dist dist/preview.html"
   },
   "private": true
 }

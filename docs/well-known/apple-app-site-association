@@ -1,0 +1,13 @@
+{
+  "webcredentials": {
+    "apps": ["TEAMID.uk.co.driveprecise.app"]
+  },
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TEAMID.uk.co.driveprecise.app"],
+        "components": [{ "/": "/app/*" }]
+      }
+    ]
+  }
+}

@@ -33,6 +33,8 @@ export function PlateInput({ value, onChange, onSubmit }: { value: string; onCha
         placeholderTextColor="#6B5E1A"
         style={{
           flex: 1,
+          minWidth: 0,
+          width: 0,
           backgroundColor: colors.plate,
           color: colors.plateText,
           fontSize: 38 * Math.min(scale, 1.15),
@@ -56,12 +58,16 @@ export function DatePick({
   from,
   months = 14,
   label = 'Date',
+  min,
+  max,
 }: {
   value?: ISODate;
   onChange: (d: ISODate) => void;
   from?: ISODate; // first month shown; defaults to this month
   months?: number;
   label?: string;
+  min?: ISODate; // earliest day that can be picked
+  max?: ISODate; // latest day that can be picked
 }) {
   const { colors, scale, settings } = useSettings();
   const start = from ?? todayISO();
@@ -144,12 +150,14 @@ export function DatePick({
         {Array.from({ length: daysIn }, (_, k) => {
           const iso = toISO(cur.y, cur.m, k + 1);
           const on = iso === value;
+          const off = (min && iso < min) || (max && iso > max);
           return (
-            <View key={iso} style={{ width: `${100 / 7}%`, aspectRatio: 1, padding: 2 }}>
+            <View key={iso} style={{ width: `${100 / 7}%`, aspectRatio: 1, padding: 2, opacity: off ? 0.3 : 1 }}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ selected: on }}
+                accessibilityState={{ selected: on, disabled: !!off }}
                 accessibilityLabel={`${fmtDay(iso, true)} ${cur.y}`}
+                disabled={!!off}
                 onPress={() => {
                   tap(settings.haptics);
                   onChange(iso);

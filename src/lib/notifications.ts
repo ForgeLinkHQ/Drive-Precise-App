@@ -32,6 +32,7 @@ export async function ensureChannel(): Promise<void> {
   await Notifications.setNotificationChannelAsync('reminders', {
     name: 'Car care reminders',
     description: 'MOT, tax, insurance and service reminders',
+    // eslint-disable-next-line import/namespace -- exported via `export *` from NotificationChannelManager.types
     importance: Notifications.AndroidImportance.HIGH,
   });
 }

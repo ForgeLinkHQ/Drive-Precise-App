@@ -19,6 +19,7 @@ import { Platform, View } from 'react-native';
 
 import { useFeedback } from '@/components/feedback';
 import { Button, Card, Chip, ChipRow, Field, ListRow, Screen, Section, Segmented, T, ToggleRow } from '@/components/ui';
+import { setUnlocked } from '@/lib/applock';
 import { AuthCancelled, useAuth } from '@/lib/auth';
 import { BUSINESS } from '@/lib/catalogue';
 import { biometricName, confirmIdentity, openUrl } from '@/lib/device';
@@ -45,7 +46,6 @@ export default function Me() {
   useEffect(() => {
     biometricName().then(setBio);
   }, []);
-  useEffect(() => setDraft(data.profile), [data.profile]);
 
   const setReminders = (patch: Partial<Settings['reminders']>) => {
     const next = { ...r, ...patch };
@@ -105,7 +105,10 @@ export default function Me() {
             icon={User}
             title={data.profile.name || 'Add your name'}
             sub={[data.profile.phone, data.profile.homeAddress].filter(Boolean).join(' · ') || 'Phone and address for visits'}
-            onPress={() => setEditing(true)}
+            onPress={() => {
+              setDraft(data.profile);
+              setEditing(true);
+            }}
             label="Edit your details"
           />
         ) : (
@@ -195,6 +198,7 @@ export default function Me() {
               value={settings.appLock}
               onChange={async (on) => {
                 if (on && !(await confirmIdentity('Turn on app lock'))) return;
+                setUnlocked(true); // they've just proved it's them
                 update({ appLock: on });
               }}
             />

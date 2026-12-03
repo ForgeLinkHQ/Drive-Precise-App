@@ -201,7 +201,7 @@ export default function AddVehicle() {
             <Chip label="Over a year ago" grow selected={last === 'over'} onPress={() => { setLast('over'); next(); }} />
             <Chip label="I know the date" grow selected={last === 'date'} onPress={() => setLast('date')} />
           </ChipRow>
-          {last === 'date' ? <DatePick label="Last service" value={lastDate} onChange={setLastDate} from={addMonths(today, -23)} months={24} /> : null}
+          {last === 'date' ? <DatePick label="Last service" value={lastDate} onChange={setLastDate} from={addMonths(today, -23)} months={24} max={today} /> : null}
         </View>
       ),
     },
@@ -212,7 +212,7 @@ export default function AddVehicle() {
       optional: true,
       render: () => (
         <View style={{ gap: space.l }}>
-          <DatePick label="Renewal date" value={insurance} onChange={setInsurance} />
+          <DatePick label="Renewal date" value={insurance} onChange={setInsurance} min={today} />
           <Field label="Insurer (optional)" value={insurer} onChangeText={setInsurer} placeholder="e.g. Admiral" autoCapitalize="words" />
         </View>
       ),

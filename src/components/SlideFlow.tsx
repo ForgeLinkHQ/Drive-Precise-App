@@ -4,7 +4,7 @@
  * this is what keeps every task under two minutes.
  */
 import { ChevronLeft, X } from 'lucide-react-native';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -47,8 +47,8 @@ export function SlideFlow({
   const setI = (n: number) => (onIndexChange ? onIndexChange(n) : setOwn(n));
   const step = steps[i];
   const last = i === steps.length - 1;
-  const anim = useRef(new Animated.Value(1)).current;
-  const dir = useRef(1);
+  const [anim] = useState(() => new Animated.Value(1));
+  const [dir, setDir] = useState(1);
 
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`Step ${i + 1} of ${steps.length}. ${step.title}`);
@@ -59,16 +59,16 @@ export function SlideFlow({
 
   const next = () => {
     if (last) return onFinish();
-    dir.current = 1;
+    setDir(1);
     setI(i + 1);
   };
   const back = () => {
     if (i === 0) return onClose();
-    dir.current = -1;
+    setDir(-1);
     setI(i - 1);
   };
 
-  const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: [dir.current * 48, 0] });
+  const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: [dir * 48, 0] });
   const valid = step.valid !== false;
 
   return (

@@ -7,11 +7,11 @@ import { useData } from '@/lib/store';
 
 export default function Garage() {
   const router = useRouter();
-  const { vehicles, due } = useData();
+  const { vehicles, due, bookings } = useData();
   const mine = vehicles.filter((v) => !v.isFamily);
   const family = vehicles.filter((v) => v.isFamily);
   const card = (v: (typeof vehicles)[number]) => (
-    <VehicleCard key={v.id} v={v} items={due.filter((d) => d.vehicleId === v.id)} onPress={() => router.push(`/vehicle/${v.id}`)} />
+    <VehicleCard key={v.id} v={v} items={due.filter((d) => d.vehicleId === v.id)} onPress={() => router.push(`/vehicle/${v.id}`)} bookings={bookings} />
   );
 
   return (

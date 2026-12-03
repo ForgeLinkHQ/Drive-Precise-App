@@ -38,7 +38,7 @@ export default function NewBooking() {
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState(params.notes ?? '');
   const [done, setDone] = useState<Booking | null>(null);
-  const days = useMemo(nextDays, []);
+  const days = useMemo(() => nextDays(), []);
   const car = vehicleId ? data.vehicle(vehicleId) : undefined;
   const skipCar = !!params.vehicleId || data.vehicles.length === 1;
   const skipService = !!params.service;

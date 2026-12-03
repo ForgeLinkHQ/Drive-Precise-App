@@ -66,7 +66,7 @@ export default function ReminderEditor() {
     render: () => (
       <View style={{ gap: space.l }}>
         {header}
-        <DatePick value={date} onChange={setDate} from={past ? addMonths(today, -23) : undefined} months={past ? 24 : 14} />
+        <DatePick value={date} onChange={setDate} from={past ? addMonths(today, -23) : undefined} months={past ? 24 : 14} max={past ? today : undefined} />
         {kind === 'insurance' ? <Field label="Insurer (optional)" value={insurer} onChangeText={setInsurer} autoCapitalize="words" /> : null}
       </View>
     ),

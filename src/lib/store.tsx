@@ -56,19 +56,24 @@ function makeCode(name: string): string {
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const { user, mode } = useAuth();
-  const [data, setData] = useState<AppData>(EMPTY_DATA);
-  const [ready, setReady] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
   const key = user ? `dp.data.v1.${user.id}` : null;
+  // Data is tagged with the account it was loaded for, so a sign-out/sign-in never shows the wrong garage.
+  const [state, setState] = useState<{ key: string | null; data: AppData }>({ key: null, data: EMPTY_DATA });
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const data = key && state.key === key ? state.data : EMPTY_DATA;
+  const ready = !user || state.key === key;
   const dataRef = useRef(data);
-  dataRef.current = data;
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const commit = useCallback(
     (fn: (d: AppData) => AppData) => {
-      setData((prev) => {
-        const next = fn(prev);
-        if (key) saveJSON(key, next);
-        return next;
+      setState((prev) => {
+        if (!key || prev.key !== key) return prev;
+        const next = fn(prev.data);
+        saveJSON(key, next);
+        return { key, data: next };
       });
     },
     [key],
@@ -90,23 +95,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [user, mode, commit]);
 
   useEffect(() => {
+    if (!user || !key) return;
     let cancelled = false;
-    setReady(false);
-    if (!user || !key) {
-      setData(EMPTY_DATA);
-      setReady(true);
-      return;
-    }
     (async () => {
       const local = await loadJSON<AppData | null>(key, null as never);
       if (cancelled) return;
-      if (local && (local as AppData).vehicles) setData(local as AppData);
+      let loaded: AppData;
+      if (local && (local as AppData).vehicles) loaded = local as AppData;
       else if (mode === 'demo') {
-        const seeded = demoData(user.name || 'Sam');
-        setData(seeded);
-        saveJSON(key, seeded);
-      } else setData({ ...EMPTY_DATA, profile: { name: user.name ?? '', email: user.email } });
-      setReady(true);
+        loaded = demoData(user.name || 'Sam');
+        saveJSON(key, loaded);
+      } else loaded = { ...EMPTY_DATA, profile: { name: user.name ?? '', email: user.email } };
+      setState({ key, data: loaded });
       if (mode === 'live') refresh();
     })();
     return () => {
@@ -221,10 +221,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       refresh,
       wipeLocal: async () => {
         if (key) await removeKey(key);
-        setData(EMPTY_DATA);
+        setState({ key, data: EMPTY_DATA });
       },
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [commit, sync, refresh, key, mode],
   );
 
