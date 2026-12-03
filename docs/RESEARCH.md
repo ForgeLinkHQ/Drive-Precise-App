@@ -29,7 +29,7 @@ What existing UK car apps do, which public data the app can use, and the platfor
 
 ## 2. Garage software in the loop
 
-Drive Precise's retail jobs run through **TechMan**. TechMan's GMS includes a customer portal and integrates with booking platforms such as [WhoCanFixMyCar](https://iaaf.co.uk/news/techman-partners-with-whocanfixmycar-com-to-streamline-bookings) and [BookMyGarage](https://iaaf.co.uk/news/techman-partners-with-bookmygarage-com-at-automechanika-birmingham-2023), and offers an MOT expiry refresh against DVSA data. A [Capterra reviewer](https://www.capterra.com/p/172835/TechMan/reviews/) complained there is no direct accounts API. So this app keeps its own bookings table with an `external_ref` column for the TechMan job number, and the Control Centre is the bridge — no dependency on a TechMan API.
+Drive Precise no longer uses TechMan. Its own **Control Centre** (`ForgeLinkHQ/budget-accounting-forgelink`) is the system of record: the diary, customers and cars, checklists and service sheets, quotes, invoices, reminders and the Car Club. This app and the website's `/account` are two windows onto it through one API (`/api/customer`). Nothing is copied between systems, so there is no external job reference to keep in step.
 
 ## 3. Vehicle data
 
@@ -45,12 +45,12 @@ Drive Precise's retail jobs run through **TechMan**. TechMan's GMS includes a cu
 - The old API was deprecated on 1 September 2025; existing users must register again for the new one. ([old docs](https://dvsa.github.io/mot-history-api-documentation), [register](https://documentation.history.mot.api.gov.uk/mot-history-api/register))
 - Auth: OAuth 2.0 client credentials (client ID + secret, token URL containing your tenant ID, scope `https://tapi.dvsa.gov.uk/.default`) **plus** an `X-API-Key`. Access tokens last 60 minutes; client secrets expire every 2 years with email warnings at 30 and 14 days. ([authentication](https://documentation.history.mot.api.gov.uk/mot-history-api/authentication))
 - Covers GB and Northern Ireland vehicles. ([api.gov.uk](https://www.api.gov.uk/dvsa/mot-history-api/))
-- The edge function reads `motTests[].completedDate`, `testResult`, `expiryDate`, `odometerValue`, `odometerUnit`, `defects[].type/text`, and `motTestDueDate` for cars with no test yet — **check these names against the specification in your DVSA developer account when you get access**; the parser is defensive and covered by `supabase/functions/vehicle-lookup/merge_test.ts`.
+- The Control Centre's registry client (`src/lib/customer/registry.ts` there) reads `motTests[].completedDate`, `testResult`, `expiryDate`, `odometerValue`, `odometerUnit`, `defects[].type/text`, and `motTestDueDate` for cars with no test yet — **check these names against the specification in your DVSA developer account when you get access**; the parser is defensive and covered by the Control Centre's tests.
 - Display rule: MOT data must carry the Open Government Licence attribution (shown under MOT history in the app).
 
 ### Service schedules
 
-Neither DVLA nor DVSA publish manufacturer service intervals. v1 uses the customer's interval (6/12/24 months, 6k–18k miles) with mileage prediction. Options for exact OEM schedules later: HaynesPro or Autodata (both already inside TechMan), or a paid VRM data API such as [UK Vehicle Data](https://ukvehicledata.co.uk/Our-VRM-Data-apis) or [CheckCarDetails](https://api.checkcardetails.co.uk) (published per-lookup prices, e.g. £0.02 for MOT history).
+Neither DVLA nor DVSA publish manufacturer service intervals. v1 uses the customer's interval (6/12/24 months, 6k–18k miles) with mileage prediction. Options for exact OEM schedules later: HaynesPro or Autodata, or a paid VRM data API such as [UK Vehicle Data](https://ukvehicledata.co.uk/Our-VRM-Data-apis) or [CheckCarDetails](https://api.checkcardetails.co.uk) (published per-lookup prices, e.g. £0.02 for MOT history).
 
 ### Insurance
 
@@ -67,5 +67,5 @@ There is no public API for insurance renewal dates (askMID is a status check, no
 
 - **Google Play testing requirement:** personal developer accounts created after 13 November 2023 must run a closed test with at least 12 testers opted in for 14 consecutive days before production. ([Play Console Help](https://support.google.com/googleplay/android-developer/answer/14151465)) Organisation accounts (which need a D-U-N-S number) are widely reported as exempt — **register Google Play as Drive Precise Ltd**.
 - **Apple:** in-app account deletion is required for apps with account creation (guideline 5.1.1(v)) — built in. Apps offering third-party login must offer an equivalent privacy-focused option such as Sign in with Apple (4.8) — built in. Organisation enrolment also needs a D-U-N-S number.
-- **iOS local notification limit:** 64 pending per app — the reminder planner caps at 60.
+- **iOS local notification limit:** 64 pending per app. Not a constraint now: reminders are sent as push notifications by the Control Centre rather than scheduled on the phone.
 - **Expo:** latest is SDK 58 (React Native 0.88, built for iOS 27). Expo Go can't do push on Android or passkeys/Apple sign-in — use a development build.

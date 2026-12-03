@@ -1,250 +1,149 @@
 # Drive Precise — customer app
 
-**Stay ahead of car care.** The Drive Precise app for iPhone and Android: customers see every car in the household at a glance, get reminded before MOT, tax, insurance and services are due, book or rebook a mobile visit in under a minute, approve extra repairs with Face ID, and earn rewards in the Drive Precise Car Club.
+**Stay ahead of car care.** The Drive Precise app for iPhone and Android. Customers see every car in the household at a glance and are reminded before MOT, tax, insurance and services are due. They book a mobile visit into Drive Precise's real diary, approve quoted work line by line with Face ID, read their service sheets and inspection reports, and earn rewards in the Car Club.
 
-One codebase (Expo SDK 58 / React Native 0.88 / TypeScript) builds for the **App Store** and **Google Play**. The backend is **Supabase** (Postgres + Auth + Edge Functions), with real vehicle data from the **DVLA** and **DVSA**.
+One codebase (Expo SDK 58, React Native 0.88, TypeScript) builds for the **App Store** and **Google Play**. The app has **no backend of its own**. It is one of two windows onto the **Drive Precise Control Centre** ([ForgeLinkHQ/budget-accounting-forgelink](https://github.com/ForgeLinkHQ/budget-accounting-forgelink)); the other is the website's `/account` ([ForgeLinkHQ/drive-precise-website](https://github.com/ForgeLinkHQ/drive-precise-website)). Both windows show one account and one set of records.
 
-| Home | Garage | Car | Repairs | Booking |
+| Sign in | Home | Car | Household car | Report |
 |---|---|---|---|---|
-| ![Home](docs/screenshots/02-home.png) | ![Garage](docs/screenshots/03-garage.png) | ![Vehicle](docs/screenshots/04-vehicle.png) | ![Repairs](docs/screenshots/05-repairs.png) | ![Booking](docs/screenshots/07-book-when.png) |
+| ![Sign in](docs/screenshots/01-sign-in.png) | ![Home](docs/screenshots/02-home.png) | ![Car](docs/screenshots/03-car.png) | ![Household car](docs/screenshots/04-household-car.png) | ![Report](docs/screenshots/05-report.png) |
 
-| Add a car | DVLA match | Car Club | Me & accessibility | High contrast |
+| Quote | Book | Bookings | Car Club | Me |
 |---|---|---|---|---|
-| ![Plate](docs/screenshots/08-add-car-plate.png) | ![Confirm](docs/screenshots/09-add-car-confirm.png) | ![Club](docs/screenshots/10-club.png) | ![Me](docs/screenshots/11-me-accessibility.png) | ![High contrast](docs/screenshots/12-high-contrast.png) |
+| ![Quote](docs/screenshots/06-quote.png) | ![Book](docs/screenshots/07-book.png) | ![Bookings](docs/screenshots/08-bookings.png) | ![Club](docs/screenshots/09-club.png) | ![Me](docs/screenshots/10-me.png) |
 
-> Screenshots are from the built-in demo mode — every vehicle and person in them is made up.
-
----
-
-## Contents
-
-1. [What it does](#what-it-does)
-2. [Run it now (demo mode)](#run-it-now-demo-mode)
-3. [Connect the real backend](#connect-the-real-backend)
-4. [How it works](#how-it-works)
-5. [Project structure](#project-structure)
-6. [The care engine](#the-care-engine)
-7. [Security and privacy](#security-and-privacy)
-8. [Accessibility](#accessibility)
-9. [Running the business side](#running-the-business-side)
-10. [Testing and CI](#testing-and-ci)
-11. [Shipping to the stores](#shipping-to-the-stores)
-12. [Roadmap](#roadmap)
+> The screenshots are this build running against a stand-in for the Control Centre's API. The stand-in's data was produced by the Control Centre's own care engine, availability, Car Club and business-profile modules. The people and cars are made up.
 
 Deeper documents: **[Product spec](docs/SPEC.md)** · **[Market & API research](docs/RESEARCH.md)** · **[Launch checklist](docs/LAUNCH.md)** · **[Store listing copy](docs/STORE_LISTING.md)**
 
 ---
 
+## How the three repos fit together
+
+```mermaid
+flowchart LR
+  subgraph Customer
+    App[Drive Precise app<br/>this repo]
+    Web[Website /account and /book<br/>drive-precise-website]
+  end
+  subgraph CC[Control Centre — budget-accounting-forgelink]
+    API["/api/customer<br/>/api/customer/public"]
+    Console[Your console<br/>bookings · sheets · quotes · club]
+    DB[(Control Centre Supabase<br/>Auth + Postgres)]
+    Out[Outbox → Expo push + email]
+  end
+  App -- "Bearer token" --> API
+  Web -- "/api/core/* same-origin" --> API
+  App -. "sign-in" .-> DB
+  Web -. "sign-in" .-> DB
+  API --> DB
+  Console --> DB
+  DB --> Out --> App
+  API --> DVLA[DVLA + DVSA]
+```
+
+- **Sign-in** uses the Control Centre's Supabase Auth: a six-digit email code, Apple, Google or a passkey. The first sign-in links to the customer record Drive Precise already holds for that email.
+- **Every read** is one call, `GET /api/customer`, which returns the whole account snapshot (`src/lib/contract.ts`, version-checked). **Every change** is one action, `POST /api/customer { action, … }`, which answers with the fresh snapshot. The Control Centre runs each action server-side, scoped to the caller's customer record. The app never reads a table.
+- **Notifications** are sent by the Control Centre's outbox: booking updates, "on my way", quotes, reports, reminders and Car Club news. The app only registers its Expo push token. A customer is never reminded twice, whether they use the app, the website or both.
+
 ## What it does
 
 | Area | What the customer gets |
 |---|---|
-| **At a glance** | Home shows the one thing that matters next ("MOT due in 12 days"), any repairs waiting for approval, the next visit, and a traffic-light row for every car. Icons + words + colour, never colour alone. |
-| **Cars & family cars** | Type the registration → make, colour, fuel, MOT expiry, tax date and full MOT history are fetched from the DVLA and DVSA. Add family cars ("Driven by Jess") and share the whole garage with a partner. |
-| **Reminders** | MOT, tax, insurance, service and custom reminders (tyres, cambelt, breakdown cover…). Choose 2 months / 1 month / 14 / 7 / 1 day before and the time of day. Scheduled on the phone so they work offline. |
-| **Smart service timing** | Works out average miles a year from MOT odometer readings and predicts when the service is due by **miles or months, whichever comes first**. |
-| **Book & rebook** | Six one-tap steps: car → job → day + morning/afternoon → where (home/work/other — it's a mobile service) → notes → send. "Rebook last visit" pre-fills everything. |
-| **Approve repairs** | Extra work arrives as a list with urgency ("Safety — fix now", "Needs doing soon", "Can wait"), price per item and a live total. Approve with Face ID / fingerprint. |
-| **Booking history** | Upcoming and past visits, status timeline, work done and price, total spent. |
-| **Car Club** | Free to join; Steel → Silver → Gold tiers, points per visit and per referral, offers to claim, referral code to share. |
-| **Sign-in** | Sign in with Apple, Google, a **passkey** (Face ID / fingerprint, no password) or a 6-digit email code. Optional Face ID app lock. |
-| **Accessibility** | Text size on top of the phone's own, high-contrast theme, reduce motion, screen-reader labels throughout, 48-pt touch targets. See [Accessibility](#accessibility). |
-| **Account** | Edit details, delete account in-app (store requirement), sign out. |
+| **At a glance** | Home shows the one thing to do next ("MOT due in 17 days"), quotes waiting, the next visit, and a status row for every car. Icons, words and colour together, never colour alone. |
+| **Cars, including household cars** | Type the registration: make, colour, fuel, MOT and tax dates and the full MOT history come from the DVLA and DVSA. Name a car and say who drives it. If the registers can't be reached, the customer types the details; nothing is guessed. |
+| **What's due** | MOT, tax, insurance, service (by months or miles, whichever comes first, from MOT odometer readings) and the customer's own reminders. Anything already booked in drops out. |
+| **Book** | Car, then the work (live prices from the Control Centre's price list), notes, where the car will be, then a day and start time that is actually free. One confirmed fixed-price service books itself; anything else is a request Drive Precise confirms. |
+| **Quotes** | Each line has its price and urgency. The customer approves all of it or just some lines, optionally picks a day, and confirms with Face ID or fingerprint. |
+| **Reports** | Service sheets, inspections with photos and a condition score, and health checks: what was checked, what was found, and the quote it led to. |
+| **Car Club** | Points per visit, a referral code and link, tiers, offers, and redemption codes. |
+| **Me** | Details, notification and email preferences, reminder lead times (shared with the website), app lock, passkeys, accessibility, contact, delete account. |
+| **Offline** | The last snapshot is kept per account. Dates, reminders and preferences changed with no signal are queued and sent later. Bookings, quote decisions and redemptions need a connection, because they depend on the live diary and balance. |
+| **Links** | Notification taps and emailed `https://…/account/...` links open the matching screen (`src/app/+native-intent.tsx`). |
 
-Every flow is built to take **under two minutes**, one question per screen, with big "slide to next" cards rather than long forms.
-
-## Run it now (demo mode)
-
-Without any backend configured the app runs on realistic demo data, so you can try every screen straight away.
+## Run it
 
 ```bash
 git clone https://github.com/ForgeLinkHQ/drive-precise-app.git
 cd drive-precise-app
 npm install
-npx expo start          # press i (iOS simulator), a (Android) or w (web), or scan the QR code
-```
-
-- **Expo Go** works for most screens. Sign in with Apple, passkeys and push notifications need a **development build**: `npx eas-cli@latest build --profile development`.
-- Tap **Explore the demo** on the sign-in screen. The demo car's MOT is always 12 days away, a quote is waiting, and the second car's service is booked in.
-- `npm run export:web` builds the web version (used for the clickable preview).
-
-## Connect the real backend
-
-The full step-by-step is in **[docs/LAUNCH.md](docs/LAUNCH.md)**. In short:
-
-```bash
-# 1. Supabase project
-npx supabase link --project-ref <your-ref>
-npx supabase db push                                  # creates tables, security rules and functions
-npx supabase secrets set DVLA_VES_API_KEY=... DVSA_CLIENT_ID=... DVSA_CLIENT_SECRET=... \
-  DVSA_TOKEN_URL=... DVSA_API_KEY=... NOTIFY_WEBHOOK_SECRET=...
-npx supabase functions deploy vehicle-lookup notify-customer delete-account
-
-# 2. App config
-cp .env.example .env    # fill EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY
+cp .env.example .env    # the Control Centre's Supabase URL + publishable key, and its address
 npx expo start
 ```
 
-As soon as `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` are set, the demo button disappears and real sign-in, DVLA lookups and syncing switch on.
-
-## How it works
-
-```mermaid
-flowchart LR
-  subgraph Phone["Customer's phone (Expo app)"]
-    UI[Screens] --> Store[Local store<br/>works offline]
-    Store --> Engine[Care engine<br/>due dates + reminders]
-    Engine --> Notif[Local notifications]
-    UI --> Auth[Supabase Auth<br/>Apple · Google · passkey · email code]
-  end
-  Store <-->|RLS-protected tables + RPCs| DB[(Supabase Postgres)]
-  UI -->|registration| Lookup[Edge fn: vehicle-lookup]
-  Lookup --> DVLA[DVLA Vehicle Enquiry API]
-  Lookup --> DVSA[DVSA MOT History API]
-  DB -->|DB webhook| Notify[Edge fn: notify-customer] --> Expo[Expo push] --> Phone
-  CC[Drive Precise Control Centre<br/>/ Supabase dashboard] -->|staff role| DB
-```
-
-- **Local-first.** The app keeps a copy of the household's data on the phone and writes through to Supabase. If the signal drops, the customer still sees their cars and reminders; a banner says when something hasn't synced yet.
-- **Keys stay server-side.** DVLA and DVSA credentials live only in Supabase secrets; the app calls the `vehicle-lookup` edge function, which is signed-in-only and rate-limited per customer.
-- **Server rules, not client trust.** Booking status, prices, quote decisions, points and offers can only change through checked database functions (`cancel_booking`, `answer_quote`, `join_club`, `redeem_offer`, …).
+Without those three values the sign-in screen says "This build can't sign in" and offers nothing else. There is no demo mode: every screen shows a real account. Apple sign-in, passkeys and push need a **development build** (`npx eas-cli@latest build --profile development`), not Expo Go.
 
 ## Project structure
 
 ```
 src/
-  app/                      Expo Router screens (file = route)
-    _layout.tsx             providers, sign-in guard, app lock, reminder sync, notification taps
-    sign-in.tsx             Apple / Google / passkey / email code, or demo
-    (tabs)/                 Home · Garage · Bookings · Club · Me
-    vehicle/add.tsx         add a car (plate → DVLA match → who drives → miles → service → insurance)
-    vehicle/[id].tsx        car detail: what's due, service plan, mileage, MOT history, visits
-    booking/new.tsx         book / rebook (car → job → when → where → notes → send)
-    booking/[id].tsx        status timeline, details, cancel, book again
-    repairs/[id].tsx        approve or decline extra work
-    reminder.tsx            set MOT / tax / insurance / last-service dates, custom reminders
-    refer.tsx, family.tsx   referrals and household sharing
-  components/
-    ui.tsx                  design system (text, buttons, chips, toggles, status pills, number plate…)
-    SlideFlow.tsx           one-question-per-card flow with progress and slide animation
-    inputs.tsx              plate input, big-target date picker
-    vehicle.tsx             vehicle card, due row
-    feedback.tsx            in-app toasts and confirm sheets
+  app/                       Expo Router screens (file = route)
+    _layout.tsx              providers, sign-in guard, app lock, push registration, notification taps
+    +native-intent.tsx       emailed /account links → app screens
+    sign-in.tsx              Apple / Google / passkey / email code
+    (tabs)/                  Home · Bookings · Club · Me
+    vehicle/add.tsx          plate → DVLA match (or typed details) → who drives → last service → insurance
+    vehicle/[id].tsx         what's due, dates, own reminders, service plan, mileage, findings, MOT history, reports, visits
+    booking/new.tsx          car → work → notes → where → day and start time
+    booking/[id].tsx         status timeline, details, report and quote from the visit, cancel, book again
+    quote/[id].tsx           approve line by line, pick a day
+    report/[id].tsx          service sheet, inspection or health check
+    reminder.tsx             set MOT / tax / insurance / last-service dates, add own reminders
+    refer.tsx                personal invite with the referral link
+  components/                design system, slide-flow, inputs, vehicle cards, toasts and confirm sheets
   lib/
-    schedule.ts             care engine (pure, unit tested)
-    mileage.ts              miles-per-year estimate from MOT odometer readings
-    dates.ts                calendar-day maths (no timezone traps)
-    store.tsx               data context + offline cache + write-through sync
-    remote.ts               Supabase table/RPC mapping
-    auth.tsx                sign-in methods
-    notifications.ts        local reminder scheduling, push token, tap routing
-    settings.tsx, theme.ts  accessibility settings, light/dark/high-contrast palettes
-    catalogue.ts            services, club tiers, offers, business details  ← edit these
-    demo.ts                 demo data and demo plate lookup
-supabase/
-  migrations/               schema, RLS, server-side functions, seed offers
-  functions/                vehicle-lookup · notify-customer · delete-account (Deno)
-  tests/                    SQL scenario test for the security rules
-docs/                       spec, research, launch checklist, store copy, screenshots, .well-known templates
-app.config.ts               app identity, permissions, passkey domain, plugins
-eas.json                    build + submit profiles
+    contract.ts              the Control Centre's API types (copy; CUSTOMER_API_VERSION must match)
+    core.ts                  API client
+    store.tsx                snapshot, offline cache and queue, run(action)
+    outbox.ts                what may queue, local preview of queued changes, link routing
+    auth.tsx, supabase.ts    sign-in
+    notifications.ts         permission, push token, tap listener
+    referral.ts, format.ts, registration.ts, dates.ts
+    settings.tsx, theme.ts   accessibility settings, light / dark / high-contrast palettes
 ```
-
-## The care engine
-
-`src/lib/schedule.ts` turns a car's records into ranked "what's due" items and a reminder plan.
-
-| Item | Where the date comes from |
-|---|---|
-| **MOT** | DVSA/DVLA MOT expiry. New cars with no MOT yet: 3 years from first registration (Great Britain). |
-| **Tax** | DVLA tax due date. SORN cars are shown as off the road with nothing to do. |
-| **Insurance** | The renewal date the customer enters (there is no public insurance-date API). |
-| **Service** | Last service + interval (6/12/24 months **or** 6k/10k/12.5k/18k miles). The miles route uses the customer's mileage or the slope of their MOT odometer readings to predict the date — whichever comes first wins. |
-| **Custom** | Anything the customer adds, once or repeating yearly / two-yearly. |
-
-Ranking: overdue (most late first) → due within 30 days → missing dates → fine. Anything already **booked in with Drive Precise** drops out of "next up" and isn't reminded about. Reminders are capped at 60 so iOS's 64-notification limit is never hit.
 
 ## Security and privacy
 
-- **Row Level Security on every table.** A customer can only read their own household. Staff (rows in `staff`) can manage everything.
-- **No secrets in the app.** Only the Supabase URL and anon key ship; DVLA/DVSA keys are server-side.
-- **Session tokens in the Keychain / Keystore** via `expo-secure-store` (chunked to fit its size limit).
-- **Booking inserts are sanitised server-side**: status is forced to `requested`, price and summary are cleared, the date must be in the future, the car must belong to the customer.
-- **Quote answers can't change prices**, and can only be given once.
-- **Structured logs with fixed event names** in edge functions — customer input is never written into log messages.
-- **Account deletion** in-app removes the login, profile, cars, club data and push tokens, keeping only anonymised job rows (registration, job, date, price) for business records.
-- Passkeys use Supabase Auth's beta passkey support with the domain you own as the relying party.
+- **Nothing secret ships.** The app holds only the Control Centre's Supabase URL, its publishable key and the API address. DVLA, DVSA, Resend and Expo credentials are server-side in the Control Centre.
+- **Session tokens** are stored in the iOS Keychain or Android Keystore through `expo-secure-store`, chunked to fit its size limit.
+- **The server decides.** Prices, availability, quote totals, points and redemptions are computed and checked by the Control Centre. The app sends intentions, never values.
+- **Approving work** asks for Face ID, fingerprint or the phone's passcode. A phone with no lock at all is not blocked.
+- **Booking retries** carry a request key, so a dropped connection can't book twice.
+- **Account deletion** (Me → Delete my account) removes the sign-in, devices, preferences, Car Club membership and the customer's cars. Records of work done and invoices stay with Drive Precise for its accounts, as the privacy policy says.
 
 ## Accessibility
 
-Built to WCAG 2.2 AA and the iOS / Android accessibility guidelines:
+Built to WCAG 2.2 AA and the iOS and Android accessibility guidelines:
 
-- **Text** follows the phone's Dynamic Type / font size, plus an in-app Standard / Large / Largest setting. Layouts wrap rather than truncate.
-- **Contrast**: every text colour pair is at least 4.5:1; an optional high-contrast theme uses black, white and yellow with heavy outlines.
-- **Never colour alone**: every status has an icon and words ("Overdue", "Due soon", "Needs a date").
-- **Touch targets** are at least 48 × 48.
-- **Screen readers**: every control has a role, label, state and hint; number plates are read letter by letter; each step of a flow is announced ("Step 3 of 6. When suits you?"); toasts are announced.
-- **Motion**: slide animations respect the phone's Reduce Motion setting and an in-app override.
-- **One thing at a time**: flows ask one question per screen with large chips that move on automatically.
-- Vibration feedback is optional.
-
-## Running the business side
-
-Customers' bookings, quotes and club data land in Supabase. Drive Precise manages them from the **Control Centre** (or the Supabase dashboard) using a staff account:
-
-```sql
--- make yourself staff (once)
-insert into staff (user_id, name) select id, 'Owner' from auth.users where email = 'you@yourdomain';
-
--- confirm a booking (customer gets a push: "Booking confirmed")
-update bookings set status = 'confirmed', external_ref = 'TM-1234' where id = '...';
-
--- send a repair quote for approval
-with q as (
-  insert into quotes (household_id, vehicle_id, booking_id, note)
-  select household_id, vehicle_id, id, 'Found during the service' from bookings where id = '...'
-  returning id
-)
-insert into quote_items (quote_id, title, reason, urgency, price_gbp, sort)
-select q.id, x.* from q, (values
-  ('Front pads and discs', 'Pads at 2 mm', 'safety', 168, 1),
-  ('Nearside front tyre', 'Tread 1.8 mm', 'soon', 82, 2)) as x(title, reason, urgency, price_gbp, sort);
-
--- finish the job (customer gets 100 club points automatically)
-update bookings set status = 'completed', price_gbp = 189, summary = 'Full service and wiper blade' where id = '...';
-```
-
-`external_ref` holds the TechMan job number so the app and TechMan can be matched up. Services, offers and club tiers are in `src/lib/catalogue.ts` and the `offers` table — **the perks and offers shipped are examples; set your own.**
+- Text follows the phone's font size, plus an in-app Standard / Large / Largest setting.
+- Every text colour pair is at least 4.5:1. There is an optional high-contrast theme.
+- Every status has an icon and words as well as a colour.
+- Touch targets are 48 × 48 or larger.
+- Every control has a role, label and state. Number plates are read letter by letter, and each step of a flow is announced.
+- Motion follows Reduce Motion and an in-app override. One question per screen.
 
 ## Testing and CI
 
 ```bash
-npm run typecheck     # TypeScript, strict
-npm run lint          # Expo ESLint config
-npm test              # care engine: dates, mileage, due dates, ranking, reminder plan (18 tests)
-cd supabase/functions && deno test --allow-env     # DVLA/DVSA merge
-psql -f supabase/tests/supabase_shim.sql -f supabase/migrations/*.sql -f supabase/tests/rls_scenario.sql
+npm run typecheck      # TypeScript, strict
+npm run lint           # Expo ESLint config
+npm test               # offline queue, link routing, referral links, registrations, dates
+npm run export:web     # proves every route bundles
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs all three on every pull request: app checks, Deno checks and tests, and the migration plus a security scenario against Postgres 16 (households can't see each other, booking fields can't be forged, quotes and points behave).
+GitHub Actions runs all four on every pull request. The API the app calls is tested in the Control Centre's own CI, including a SQL suite against real Postgres.
 
 ## Shipping to the stores
 
 ```bash
-npx eas-cli@latest init                    # links the project, gives you EAS_PROJECT_ID
+npx eas-cli@latest init
 npx eas-cli@latest build --platform all --profile production
-npx eas-cli@latest submit --platform ios   # → App Store Connect / TestFlight
+npx eas-cli@latest submit --platform ios
 npx eas-cli@latest submit --platform android
 ```
 
-Accounts, certificates, the passkey domain files, privacy forms, screenshots and review notes are all covered in **[docs/LAUNCH.md](docs/LAUNCH.md)**; ready-to-paste listing text and privacy answers are in **[docs/STORE_LISTING.md](docs/STORE_LISTING.md)**.
-
-## Roadmap
-
-- **1.1** Live availability (real slots instead of morning/afternoon), photos/video on repair items, pay invoices in-app (Stripe), add-to-calendar.
-- **1.2** Home-screen widget ("MOT in 12 days"), Apple Wallet club card, Siri / App Intents ("When's my MOT?").
-- **2.0** Brokerage and inspection service (sell / scrap / source the next car) from the same garage data.
+Accounts, environment values, the website's app-link files, privacy forms and review notes are covered in **[docs/LAUNCH.md](docs/LAUNCH.md)**. Listing text is in **[docs/STORE_LISTING.md](docs/STORE_LISTING.md)**.
 
 ---
 
-© Drive Precise Ltd (company no. 15264715). Built on the ForgeLink platform.
+© Drive Precise Ltd (company no. 15264715). Independent BMW specialist, not affiliated with BMW. Built on the ForgeLink platform.
