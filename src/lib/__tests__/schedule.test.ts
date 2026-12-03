@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
@@ -5,6 +6,7 @@ import { addMonths, daysBetween, todayISO } from '../dates';
 import { estimateAnnualMileage, estimateCurrentMileage, motReadings } from '../mileage';
 import {
   computeDue,
+  coveringBooking,
   formatPlateForText,
   motDue,
   nextUp,
@@ -161,6 +163,18 @@ describe('reminder plan', () => {
     const plan = planNotifications(many, { ...prefs, kinds: { ...prefs.kinds, tax: false } }, new Date(2026, 11, 3), TODAY);
     assert.ok(plan.length <= 60);
     assert.ok(plan.every((p) => !p.id.includes(':tax:')));
+  });
+  it('skips reminders for jobs already booked in', () => {
+    const v = car({ motExpiry: '2026-12-20', service: { intervalMonths: 12, intervalMiles: 10000, lastDate: '2025-12-20' } });
+    const booking = {
+      id: 'b1', vehicleId: 'v1', service: 'full-service' as const, date: '2026-12-15', slot: 'AM' as const,
+      location: 'Home' as const, status: 'confirmed' as const, createdAt: TODAY,
+    };
+    const svc = computeDue(v, TODAY).find((i) => i.kind === 'service')!;
+    assert.equal(coveringBooking(svc, [booking], TODAY)?.id, 'b1');
+    const plan = planNotifications([v], prefs, new Date(2026, 11, 3, 8), TODAY, [booking]);
+    assert.ok(plan.every((p) => !p.id.includes(':service:')));
+    assert.ok(plan.some((p) => p.id.includes(':mot:')));
   });
   it('formats plates for text', () => {
     assert.equal(formatPlateForText('ab12cde'), 'AB12 CDE');

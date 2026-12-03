@@ -55,7 +55,8 @@ const config: ExpoConfig = {
     bundler: 'metro',
   },
   plugins: [
-    'expo-router',
+    // DP_PREVIEW=1 bundles every screen into one file for the single-page web preview
+    ['expo-router', process.env.DP_PREVIEW ? { asyncRoutes: { web: false } } : {}],
     'expo-secure-store',
     'expo-apple-authentication',
     'expo-web-browser',

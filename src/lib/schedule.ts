@@ -5,7 +5,7 @@
  */
 import { addDays, addMonths, daysBetween, isValidISO, minISO } from './dates';
 import { estimateAnnualMileage, estimateCurrentMileage } from './mileage';
-import type { DueItem, DueKind, DueStatus, ISODate, ReminderPrefs, Vehicle } from './types';
+import type { Booking, DueItem, DueKind, DueStatus, ISODate, ReminderPrefs, Vehicle } from './types';
 
 export const SOON_DAYS = 30;
 export const FIRST_MOT_YEARS = 3; // Great Britain. Northern Ireland is 4 — see docs/LAUNCH.md
@@ -141,6 +141,26 @@ export function worstStatus(items: DueItem[]): DueStatus {
   return 'ok';
 }
 
+const COVERS: Partial<Record<DueKind, Booking['service'][]>> = {
+  service: ['full-service', 'interim-service'],
+  mot: ['mot'],
+};
+
+/** An upcoming booking that already takes care of this item (so we don't nag or offer to book it again). */
+export function coveringBooking(item: DueItem, bookings: Booking[], today: ISODate): Booking | undefined {
+  const services = COVERS[item.kind];
+  if (!services) return undefined;
+  return bookings
+    .filter(
+      (b) =>
+        b.vehicleId === item.vehicleId &&
+        services.includes(b.service) &&
+        (b.status === 'requested' || b.status === 'confirmed' || b.status === 'in-progress') &&
+        b.date >= today,
+    )
+    .sort((a, b) => (a.date < b.date ? -1 : 1))[0];
+}
+
 export type PlannedNotification = {
   id: string;
   fireAt: Date;
@@ -157,13 +177,14 @@ export function planNotifications(
   prefs: ReminderPrefs,
   now: Date,
   today: ISODate,
+  bookings: Booking[] = [],
 ): PlannedNotification[] {
   if (!prefs.enabled) return [];
   const out: PlannedNotification[] = [];
   for (const v of vehicles) {
     const plate = formatPlateForText(v.registration);
     for (const d of computeDue(v, today)) {
-      if (!d.dueDate || !prefs.kinds[d.kind]) continue;
+      if (!d.dueDate || !prefs.kinds[d.kind] || coveringBooking(d, bookings, today)) continue;
       for (const lead of prefs.leadDays) {
         const day = addDays(d.dueDate, -lead);
         const [y, m, dd] = day.split('-').map(Number);

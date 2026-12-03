@@ -2,7 +2,7 @@
  * Everything business-specific lives here so it can be changed without touching screens.
  * In production these can be loaded from Supabase (tables `services`, `offers`).
  */
-import type { Offer, ServiceType, Tier } from './types';
+import type { Booking, DueStatus, Offer, ServiceType, Tier } from './types';
 
 export const BUSINESS = {
   name: 'Drive Precise',
@@ -133,3 +133,12 @@ const TIER_ORDER: Tier[] = ['Steel', 'Silver', 'Gold'];
 export function tierAtLeast(have: Tier, need: Tier): boolean {
   return TIER_ORDER.indexOf(have) >= TIER_ORDER.indexOf(need);
 }
+
+/** How each booking status reads to the customer. */
+export const BOOKING_STATUS: Record<Booking['status'], { text: string; tone: DueStatus }> = {
+  requested: { text: 'Waiting for confirmation', tone: 'soon' },
+  confirmed: { text: 'Confirmed', tone: 'ok' },
+  'in-progress': { text: 'Being worked on', tone: 'unknown' },
+  completed: { text: 'Done', tone: 'ok' },
+  cancelled: { text: 'Cancelled', tone: 'overdue' },
+};
