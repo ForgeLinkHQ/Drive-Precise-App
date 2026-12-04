@@ -8,7 +8,7 @@ import { SlideFlow, type Step } from '@/components/SlideFlow';
 import { Banner, Button, Card, Field, Plate, Screen, T } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle';
 import { useFeedback } from '@/components/feedback';
-import { messageOf } from '@/lib/core';
+import { CoreError, messageOf } from '@/lib/core';
 import { fmtDay } from '@/lib/dates';
 import { tap } from '@/lib/device';
 import { servicePrice as priceText } from '@/lib/format';
@@ -40,15 +40,39 @@ export default function NewBooking() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ confirmed: boolean } | null>(null);
-  // One key per visit to this screen: a retry after a dropped connection can't book twice.
-  const [key] = useState(() => Crypto.randomUUID());
+  // One key per request: a retry of the same request after a dropped connection
+  // can't book twice, and a different day or time is a different request (the
+  // server answers a repeated key with the first answer, refusal included).
+  const [diary, setDiary] = useState<'loading' | 'failed' | 'done'>('loading');
+  const fetchDiary = () => void loadPublic().then((data) => setDiary(data ? 'done' : 'failed'));
+  const reloadDiary = () => {
+    setDiary('loading');
+    fetchDiary();
+  };
 
   useEffect(() => {
-    void loadPublic();
     // Fresh availability each time the flow opens.
+    fetchDiary();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const diaryProblem =
+    diary === 'failed' ? (
+      <View style={{ gap: space.s }}>
+        <Banner tone="warn" title="We couldn’t load the diary" body="Check your signal and try again." />
+        <Button title="Try again" variant="secondary" onPress={reloadDiary} />
+      </View>
+    ) : (
+      <T color="muted">Loading…</T>
+    );
+
+  // Same request, same key; change anything and it is a new request.
+  const serviceList = services.join(',');
+  const key = useMemo(
+    () => Crypto.randomUUID(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [vehicleId, date, slot, serviceList, notes, address, postcode],
+  );
   const offered = useMemo(() => (publicData?.services ?? []).filter((s) => !SKIP_CATEGORIES.has(s.category)), [publicData]);
   const picked = offered.filter((s) => services.includes(s.slug));
   const selfBooks = picked.length === 1 && picked[0].selfBookable && picked[0].pricingType === 'fixed' && picked[0].priceConfirmed;
@@ -106,7 +130,7 @@ export default function NewBooking() {
     help: 'Choose one or more, or skip and tell us in your own words.',
     render: () =>
       !publicData ? (
-        <T color="muted">Loading the price list…</T>
+        diaryProblem
       ) : (
         <View style={{ gap: space.s }}>
           {offered.map((s) => {
@@ -153,7 +177,7 @@ export default function NewBooking() {
     valid: !!date && !!slot,
     render: () =>
       !publicData ? (
-        <T color="muted">Loading the diary…</T>
+        diaryProblem
       ) : days.length === 0 ? (
         <Banner tone="warn" title="No free days showing" body={`Call ${publicData.business.phoneDisplay} and we’ll find a time.`} />
       ) : (
@@ -200,7 +224,11 @@ export default function NewBooking() {
     } catch (e) {
       setError(messageOf(e));
       toast(messageOf(e), 'info');
-      void loadPublic();
+      if (e instanceof CoreError && (e.code === 'slot_unavailable' || e.status >= 500 || e.offline)) {
+        // The time has gone, or the answer never came back: show the diary as it is now and let them pick again.
+        if (e.code === 'slot_unavailable') setSlot(undefined);
+        reloadDiary();
+      }
     } finally {
       setBusy(false);
     }

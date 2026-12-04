@@ -41,7 +41,7 @@ export function enqueue(queue: CustomerAction[], action: CustomerAction): Custom
       return [...queue.slice(0, index), { ...earlier, patch: { ...earlier.patch, ...action.patch } }, ...queue.slice(index + 1)];
     }
   }
-  if (action.action === 'quote.view' || action.action === 'push.register') {
+  if (action.action === 'quote.view' || action.action === 'push.register' || action.action === 'reminder.done') {
     if (queue.some((a) => JSON.stringify(a) === JSON.stringify(action))) return queue;
   }
   return [...queue, action];
@@ -76,6 +76,8 @@ export function routeForPath(path: string): string {
   const parts = pathname.split('/').filter(Boolean);
   if (parts[0] === 'account') parts.shift();
   const [section, id] = parts;
+  // A one-tap link from a text or email.
+  if (section === 'l' && id && /^[A-Za-z0-9_.-]{20,600}$/.test(id)) return `/l/${id}`;
   const safeId = id && /^[A-Za-z0-9-]{1,64}$/.test(id) ? id : undefined;
   switch (section) {
     case 'bookings':

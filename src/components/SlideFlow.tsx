@@ -109,7 +109,7 @@ export function SlideFlow({
             alignSelf: 'center',
           }}
         >
-          {step.optional ? <Button title="Skip" variant="secondary" onPress={next} style={{ flex: 1 }} /> : null}
+          {step.optional ? <Button title="Skip" variant="secondary" onPress={next} disabled={busy} style={{ flex: 1 }} /> : null}
           {!step.hideNext ? (
             <Button title={last ? finishLabel : 'Next'} onPress={next} disabled={!valid} loading={busy && last} style={{ flex: 2 }} />
           ) : null}

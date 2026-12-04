@@ -38,6 +38,11 @@ type Ctx = {
 type State = { key: string | null; snapshot: CustomerSnapshot | null; queue: CustomerAction[]; loaded: boolean };
 const EMPTY: State = { key: null, snapshot: null, queue: [], loaded: false };
 
+/** The server looked at the change and said no: retrying will not help. */
+function isRefusal(error: CoreError): boolean {
+  return error.status === 400 || error.status === 403 || error.status === 404 || error.status === 422;
+}
+
 const waiting = (n: number) => (n ? `${n} change${n === 1 ? '' : 's'} waiting to send.` : null);
 
 const DataContext = createContext<Ctx | null>(null);
@@ -72,8 +77,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         await postAction(action);
         remaining = remaining.slice(1);
       } catch (error) {
-        if (error instanceof CoreError && error.offline) break;
-        // A change the server refuses (a car since removed, say) is dropped, not retried forever.
+        // Kept for later: no signal, a signed-out session, a server having a bad
+        // minute, or an app older than the server. An MOT date set in a car park
+        // must not vanish because the token expired before the signal came back.
+        if (!(error instanceof CoreError) || !isRefusal(error)) break;
+        // A change the server refuses outright (a car since removed, say) is dropped, not retried forever.
         remaining = remaining.slice(1);
       }
     }
@@ -150,6 +158,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
           setState(next);
           setSyncError(waiting(queue.length));
           return { queued: true } as T & { queued?: boolean };
+        }
+        if (error instanceof CoreError && error.offline) {
+          // Bookings, quote decisions and redemptions need the live diary and balance: say plainly nothing went.
+          throw new CoreError(0, 'offline', 'No signal — this needs a connection. Nothing was sent; try again when you have signal.');
         }
         throw error;
       }

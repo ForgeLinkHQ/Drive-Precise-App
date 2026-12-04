@@ -1,5 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CalendarX, Circle, CircleCheck, ClipboardCheck, FileText, MessageCircle, Phone, Repeat, TriangleAlert } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { useFeedback } from '@/components/feedback';
@@ -25,15 +26,23 @@ const STAGES: { keys: BookingStatus[]; label: string }[] = [
 export default function BookingDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { snapshot, run } = useData();
+  const { snapshot, run, refresh } = useData();
   const { colors } = useSettings();
   const { confirm, toast } = useFeedback();
   const b = snapshot?.bookings.find((x) => x.id === id);
+  const [checked, setChecked] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  // Opened from a notification for a visit this phone hasn't heard about yet: ask before saying "not found".
+  useEffect(() => {
+    if (!b) void refresh().finally(() => setChecked(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   if (!snapshot || !b) {
     return (
       <Screen back>
-        <Empty icon={TriangleAlert} title="Booking not found" />
+        {!checked ? <T color="muted">Looking for this visit…</T> : <Empty icon={TriangleAlert} title="Booking not found" body="It may have been cancelled. Give us a call if that’s unexpected." />}
       </Screen>
     );
   }
@@ -44,12 +53,15 @@ export default function BookingDetail() {
 
   const cancel = async () => {
     const ok = await confirm({ title: 'Cancel this visit?', body: 'We’ll let Drive Precise know straight away.', confirm: 'Cancel visit', cancel: 'Keep it', danger: true });
-    if (!ok) return;
+    if (!ok || cancelling) return;
+    setCancelling(true);
     try {
       await run({ action: 'booking.cancel', id: b.id });
       toast('Visit cancelled');
     } catch (e) {
       toast(messageOf(e), 'info');
+    } finally {
+      setCancelling(false);
     }
   };
 

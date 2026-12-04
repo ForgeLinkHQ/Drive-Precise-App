@@ -154,6 +154,16 @@ export default function SignIn() {
                 style={{ letterSpacing: 8, textAlign: 'center', fontSize: 26 }}
               />
               <Button title="Sign in" disabled={code.length !== 6} loading={busy === 'verify'} onPress={run('verify', () => auth.verifyEmailCode(email, code))} />
+              {/* A code expires, or never arrives: send another without retyping the address. */}
+              <Button
+                title="Send a new code"
+                variant="ghost"
+                loading={busy === 'email'}
+                onPress={run('email', async () => {
+                  await auth.sendEmailCode(email);
+                  setCode('');
+                })}
+              />
               <Button title="Use a different email" variant="ghost" onPress={() => { setCodeSent(false); setCode(''); }} />
             </View>
           )}

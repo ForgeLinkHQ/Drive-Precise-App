@@ -120,6 +120,12 @@ describe('showing a queued change before the server has it', () => {
     assert.equal(next.preferences.emailEnabled, true);
   });
 
+  it('queues "done it" on a reminder once, however often it is tapped offline', () => {
+    // A repeating reminder rolls forward once per "done"; two queued would skip a whole cycle.
+    const once = enqueue([], { action: 'reminder.done', id: 'r1' });
+    assert.deepEqual(enqueue(once, { action: 'reminder.done', id: 'r1' }), once);
+  });
+
   it('leaves the snapshot alone for anything it cannot honestly predict', () => {
     const before = snapshot();
     assert.equal(applyLocally(before, { action: 'reminder.done', id: 'r1' }), before);
@@ -133,6 +139,7 @@ describe('links into the app', () => {
     assert.equal(routeForPath('/reports/r1'), '/report/r1');
     assert.equal(routeForPath('/cars/v1'), '/vehicle/v1');
     assert.equal(routeForPath('/club'), '/(tabs)/club');
+    assert.equal(routeForPath('/l/eyJhYmMiOiJkZWYifQ.c2lnbmF0dXJlLXNpZ25hdHVyZQ'), '/l/eyJhYmMiOiJkZWYifQ.c2lnbmF0dXJlLXNpZ25hdHVyZQ', 'a one-tap link opens the link screen');
   });
 
   it('maps an emailed website link the same way', () => {

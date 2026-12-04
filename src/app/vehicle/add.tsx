@@ -12,6 +12,7 @@ import type { RegistryVehicle } from '@/lib/contract';
 import { CoreError, messageOf } from '@/lib/core';
 import { addMonths, fmtDate, todayISO } from '@/lib/dates';
 import { isPlausibleReg } from '@/lib/registration';
+import { permissionStatus, registerPush, requestPermission } from '@/lib/notifications';
 import { useData } from '@/lib/store';
 import { space } from '@/lib/theme';
 import type { ISODate } from '@/lib/types';
@@ -26,7 +27,7 @@ type Last = '6m' | '12m' | 'over' | 'unsure' | 'date';
 export default function AddVehicle() {
   const router = useRouter();
   const { snapshot, run } = useData();
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
   const vehicles = snapshot?.vehicles ?? [];
   const [i, setI] = useState(0);
   const [reg, setReg] = useState('');
@@ -70,10 +71,15 @@ export default function AddVehicle() {
   const serviceDate = (): ISODate | null =>
     last === '6m' ? addMonths(today, -4) : last === '12m' ? addMonths(today, -9) : last === 'over' ? addMonths(today, -14) : last === 'date' ? lastDate ?? null : null;
 
+  const [added, setAdded] = useState<string | null>(null);
+
   const finish = async () => {
+    if (busy) return;
     setBusy(true);
     try {
-      const { vehicleId } = await run<{ vehicleId: string }>({ action: 'vehicle.add', registration: reg, manual: manual ? { make, model: model || undefined } : undefined });
+      // If the car went on and only the details failed, a retry sends just the details.
+      const vehicleId = added ?? (await run<{ vehicleId: string }>({ action: 'vehicle.add', registration: reg, manual: manual ? { make, model: model || undefined } : undefined })).vehicleId;
+      setAdded(vehicleId);
       const patch = {
         ...(mine === false && driver.trim() ? { driverName: driver.trim() } : {}),
         ...(serviceDate() ? { lastServiceDate: serviceDate() } : {}),
@@ -81,8 +87,15 @@ export default function AddVehicle() {
         ...(insurer.trim() ? { insurer: insurer.trim() } : {}),
       };
       if (Object.keys(patch).length) await run({ action: 'vehicle.update', id: vehicleId, patch });
-      toast(`${found ? vehicleName(found) : make} added — reminders are on`, 'ok');
+      const firstCar = (snapshot?.vehicles.length ?? 0) === 0;
+      toast(`${found ? vehicleName(found) : make} added`, 'ok');
       router.replace({ pathname: '/vehicle/[id]', params: { id: vehicleId } });
+      // The moment reminders mean something: ask for notifications now, with the reason, not on first launch.
+      if (firstCar && (await permissionStatus()) === 'denied') {
+        const yes = await confirm({ title: 'Remind you before things are due?', body: 'We’ll send a notification before the MOT, tax, insurance and service are due — and when we’re on the way. You can change this in Me.', confirm: 'Turn on reminders', cancel: 'Not now' });
+        if (yes && (await requestPermission()) === 'granted') await registerPush(run);
+        else if (yes) toast('Notifications are off for Drive Precise in your phone’s Settings — we’ll email you instead.', 'info');
+      }
     } catch (e) {
       toast(messageOf(e), 'info');
     } finally {
