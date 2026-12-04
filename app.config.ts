@@ -58,6 +58,9 @@ const config: ExpoConfig = {
     output: 'single',
     bundler: 'metro',
   },
+  // The website serves the web build under /app (DP_WEB_BASE_URL=/app when it is exported for it).
+  // Phone builds ignore this.
+  experiments: process.env.DP_WEB_BASE_URL ? { baseUrl: process.env.DP_WEB_BASE_URL } : undefined,
   plugins: [
     'expo-router',
     'expo-secure-store',
