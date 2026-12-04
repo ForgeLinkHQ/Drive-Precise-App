@@ -14,6 +14,7 @@ import { addTapListener, registerPush } from '@/lib/notifications';
 import { routeForPath } from '@/lib/outbox';
 import { takeIntendedRoute } from '@/lib/pending-referral';
 import { SettingsProvider, useSettings } from '@/lib/settings';
+import { StaffProvider, useStaff } from '@/lib/staff-store';
 import { DataProvider, useData } from '@/lib/store';
 import { space } from '@/lib/theme';
 
@@ -23,9 +24,11 @@ export default function RootLayout() {
       <SettingsProvider>
         <AuthProvider>
           <DataProvider>
-            <FeedbackProvider>
-              <Shell />
-            </FeedbackProvider>
+            <StaffProvider>
+              <FeedbackProvider>
+                <Shell />
+              </FeedbackProvider>
+            </StaffProvider>
           </DataProvider>
         </AuthProvider>
       </SettingsProvider>
@@ -39,6 +42,9 @@ const LOCK_AFTER_MS = 60_000;
 function Shell() {
   const { colors, isDark, settings, ready: settingsReady } = useSettings();
   const { user, loading } = useAuth();
+  const { staff } = useStaff();
+  const customer = !!user && staff === false;
+  const mechanic = !!user && staff === true;
   const data = useData();
   const router = useRouter();
   const unlocked = useUnlocked();
@@ -66,10 +72,10 @@ function Shell() {
   const { run, snapshot } = data;
   const hasAccount = Boolean(snapshot);
   useEffect(() => {
-    if (user && hasAccount) registerPush(run).catch(() => {});
+    if (customer && hasAccount) registerPush(run).catch(() => {});
     // Once per sign-in; `run` changes with every snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, hasAccount]);
+  }, [customer, hasAccount]);
 
   // A link that had to wait for sign-in opens once the customer is in.
   useEffect(() => {
@@ -81,7 +87,8 @@ function Shell() {
   // Tapping a notification opens the right screen
   useEffect(() => addTapListener((path) => router.push(routeForPath(path) as never)), [router]);
 
-  if (loading || !settingsReady) {
+  // A sign-in waits for the Control Centre to say which side it is, rather than flashing the wrong one.
+  if (loading || !settingsReady || (user && staff === null)) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator color={colors.gold} size="large" accessibilityLabel="Loading" />
@@ -93,7 +100,7 @@ function Shell() {
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-        <Stack.Protected guard={!!user} redirectTo="/sign-in">
+        <Stack.Protected guard={customer} redirectTo={mechanic ? '/mechanic' : '/sign-in'}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="vehicle/[id]" />
           <Stack.Screen name="vehicle/add" options={{ presentation: 'fullScreenModal' }} />
@@ -104,7 +111,14 @@ function Shell() {
           <Stack.Screen name="report/[id]" />
           <Stack.Screen name="refer" />
         </Stack.Protected>
-        <Stack.Protected guard={!user} redirectTo="/">
+        {/* Mechanic mode: the owner's or a mechanic's sign-in (the Control Centre decides). */}
+        <Stack.Protected guard={mechanic} redirectTo={user ? '/' : '/sign-in'}>
+          <Stack.Screen name="mechanic/index" />
+          <Stack.Screen name="mechanic/job/[id]" />
+          <Stack.Screen name="mechanic/sheet/[id]" />
+          <Stack.Screen name="mechanic/quote/[id]" />
+        </Stack.Protected>
+        <Stack.Protected guard={!user} redirectTo={mechanic ? '/mechanic' : '/'}>
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
         {/* A one-tap link from a text or email works signed in or not: the link is its own key. */}

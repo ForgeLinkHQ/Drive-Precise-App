@@ -71,6 +71,14 @@ const config: ExpoConfig = {
       { faceIDPermission: 'Drive Precise uses Face ID to unlock the app and to confirm when you approve a quote.' },
     ],
     [
+      'expo-image-picker',
+      {
+        cameraPermission: 'Mechanic mode takes photos of what the service sheet records, for the customer’s report.',
+        photosPermission: 'Mechanic mode adds photos you already took to the service sheet.',
+        microphonePermission: false,
+      },
+    ],
+    [
       'expo-notifications',
       { color: '#D4AF37', defaultChannel: 'default', enableBackgroundRemoteNotifications: false },
     ],
