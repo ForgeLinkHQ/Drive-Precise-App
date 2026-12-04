@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The app has no backend of its own: accounts, cars, bookings, quotes, reports
+# and the Car Club live in the Drive Precise Control Centre
+# (ForgeLinkHQ/budget-accounting-forgelink), whose CI tests the API this app calls.
+jobs:
+  app:
+    name: App — typecheck, lint, tests, web export
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Web export (proves every route bundles)
+        run: npm run export:web
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci
+          EXPO_PUBLIC_CORE_API_URL: https://control.example.com
