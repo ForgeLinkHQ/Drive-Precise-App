@@ -6,6 +6,7 @@
  * it and scopes everything to this customer.
  */
 import { CUSTOMER_API_VERSION, type CustomerAction, type CustomerReport, type CustomerSnapshot, type PublicSnapshot } from './contract';
+import { CORE_API_URL } from './config';
 import { supabase } from './supabase';
 
 export class CoreError extends Error {
@@ -23,7 +24,7 @@ export class CoreError extends Error {
 }
 
 function base(): string {
-  const url = process.env.EXPO_PUBLIC_CORE_API_URL?.replace(/\/$/, '');
+  const url = CORE_API_URL;
   if (!url) throw new CoreError(503, 'not_configured', 'This build isn’t connected to Drive Precise. Please update the app.');
   return url;
 }

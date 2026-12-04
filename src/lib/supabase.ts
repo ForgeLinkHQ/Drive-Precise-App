@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 
+import { CORE_API_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from './config';
 import { secureSessionStorage } from './storage';
 
 /**
@@ -8,11 +9,11 @@ import { secureSessionStorage } from './storage';
  * accounts as the website's /account. The app never reads tables with this
  * client; everything goes through the Control Centre's /api/customer.
  */
-const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const publishableKey = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+const url = SUPABASE_URL;
+const publishableKey = SUPABASE_PUBLISHABLE_KEY;
 
 /** True when this build is connected to the Control Centre. */
-export const backendConfigured = Boolean(url && publishableKey && process.env.EXPO_PUBLIC_CORE_API_URL);
+export const backendConfigured = Boolean(url && publishableKey && CORE_API_URL);
 
 export const supabase: SupabaseClient | null = backendConfigured
   ? createClient(url!, publishableKey!, {
