@@ -40,15 +40,23 @@ async function call(path: string, init: RequestInit & { auth?: boolean } = {}): 
   if (init.auth !== false) headers.authorization = `Bearer ${await token()}`;
   if (init.body) headers['content-type'] = 'application/json';
   let response: Response;
+  // On one bar of signal a request can hang for minutes; give up and say so instead.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    response = await fetch(`${base()}${path}`, { ...init, headers: { ...headers, ...(init.headers as Record<string, string>) } });
+    response = await fetch(`${base()}${path}`, { ...init, signal: controller.signal, headers: { ...headers, ...(init.headers as Record<string, string>) } });
   } catch {
-    throw new CoreError(0, 'offline', 'No connection. Your changes are kept on this phone.');
+    // Whether the change is kept depends on the change: the store says which (see outbox.ts).
+    throw new CoreError(0, 'offline', 'No connection right now.');
+  } finally {
+    clearTimeout(timer);
   }
   const body = (await response.json().catch(() => null)) as { ok?: boolean; code?: string; error?: string } | null;
   if (!response.ok || !body?.ok) throw new CoreError(response.status, body?.code ?? 'error', body?.error ?? 'Something went wrong. Please try again.');
   return body as Record<string, unknown>;
 }
+
+const REQUEST_TIMEOUT_MS = 20_000;
 
 function checkVersion<T extends { version: number }>(snapshot: T): T {
   if (snapshot.version !== CUSTOMER_API_VERSION) throw new CoreError(409, 'version', 'Please update the app to carry on.');
@@ -70,6 +78,25 @@ export async function fetchReport(id: string): Promise<CustomerReport> {
 export async function postAction<T extends Record<string, unknown>>(action: CustomerAction): Promise<{ result: T; snapshot: CustomerSnapshot | null }> {
   const body = await call('/api/customer', { method: 'POST', body: JSON.stringify(action) });
   return { result: (body.result ?? {}) as T, snapshot: (body.snapshot as CustomerSnapshot | undefined) ?? null };
+}
+
+/* ── One-tap links (no sign-in) ──────────────────────────────────────────── */
+
+export interface LinkView {
+  scope: { purpose: 'booking' | 'quote' | 'report' | 'car' | 'club'; entityId: string | null };
+  snapshot: CustomerSnapshot;
+  report: CustomerReport | null;
+}
+
+/** What a link from a text or email opens. The link itself is the credential. */
+export async function fetchLink(token: string): Promise<LinkView> {
+  const body = await call(`/api/customer/link?t=${encodeURIComponent(token)}`, { auth: false });
+  return { scope: body.scope as LinkView['scope'], snapshot: checkVersion(body.snapshot as CustomerSnapshot), report: (body.report as CustomerReport | null) ?? null };
+}
+
+export async function postLinkAction<T extends Record<string, unknown>>(token: string, action: CustomerAction): Promise<{ result: T; view: LinkView }> {
+  const body = await call('/api/customer/link', { method: 'POST', auth: false, body: JSON.stringify({ t: token, ...action }) });
+  return { result: (body.result ?? {}) as T, view: { scope: body.scope as LinkView['scope'], snapshot: checkVersion(body.snapshot as CustomerSnapshot), report: (body.report as CustomerReport | null) ?? null } };
 }
 
 export function messageOf(error: unknown): string {

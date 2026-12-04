@@ -7,6 +7,7 @@ import { useFeedback } from '@/components/feedback';
 import { Button, Card, Field, Screen, T } from '@/components/ui';
 import { messageOf } from '@/lib/core';
 import { shareText } from '@/lib/device';
+import { forgetReferral, pendingReferral } from '@/lib/pending-referral';
 import { inviteMessage } from '@/lib/referral';
 import { useSettings } from '@/lib/settings';
 import { useData } from '@/lib/store';
@@ -30,7 +31,8 @@ export default function Refer() {
       let code = club.referralCode;
       if (!club.member) {
         // A code only exists for members, so sharing joins the (free) club first.
-        await run({ action: 'club.join', referralCode: null });
+        await run({ action: 'club.join', referralCode: await pendingReferral() });
+        await forgetReferral();
         const fresh = await refresh();
         code = fresh?.club.referralCode ?? null;
       }

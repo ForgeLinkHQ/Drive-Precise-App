@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { CalendarCheck, Crown, Gift, Share2, Sparkles, Ticket, Users } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { useFeedback } from '@/components/feedback';
@@ -8,6 +8,7 @@ import { Banner, Button, Card, Empty, Field, ListRow, Screen, Section, StatusPil
 import { messageOf } from '@/lib/core';
 import { fmtDate } from '@/lib/dates';
 import { shareText } from '@/lib/device';
+import { forgetReferral, pendingReferral } from '@/lib/pending-referral';
 import { cleanReferralCode, inviteMessage } from '@/lib/referral';
 import { useSettings } from '@/lib/settings';
 import { useData } from '@/lib/store';
@@ -25,6 +26,13 @@ export default function Club() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
+  // A friend's code from the invite link that opened the app, kept through sign-in.
+  useEffect(() => {
+    void pendingReferral().then((pending) => {
+      if (pending) setCode((typed) => typed || pending);
+    });
+  }, []);
+
   if (!snapshot) {
     return (
       <Screen title="Car Club">
@@ -40,6 +48,7 @@ export default function Club() {
     setBusy('join');
     try {
       await run({ action: 'club.join', referralCode: code.trim() ? cleanReferralCode(code) : null });
+      await forgetReferral();
       toast('Welcome to the Car Club');
     } catch (e) {
       toast(messageOf(e), 'info');

@@ -2,7 +2,7 @@ import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Lock } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { FeedbackProvider } from '@/components/feedback';
@@ -12,6 +12,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { biometricName, confirmIdentity } from '@/lib/device';
 import { addTapListener, registerPush } from '@/lib/notifications';
 import { routeForPath } from '@/lib/outbox';
+import { takeIntendedRoute } from '@/lib/pending-referral';
 import { SettingsProvider, useSettings } from '@/lib/settings';
 import { DataProvider, useData } from '@/lib/store';
 import { space } from '@/lib/theme';
@@ -70,6 +71,13 @@ function Shell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, hasAccount]);
 
+  // A link that had to wait for sign-in opens once the customer is in.
+  useEffect(() => {
+    if (!user) return;
+    const route = takeIntendedRoute();
+    if (route) router.push(route as never);
+  }, [user, router]);
+
   // Tapping a notification opens the right screen
   useEffect(() => addTapListener((path) => router.push(routeForPath(path) as never)), [router]);
 
@@ -77,18 +85,6 @@ function Shell() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator color={colors.gold} size="large" accessibilityLabel="Loading" />
-      </View>
-    );
-  }
-
-  if (locked) {
-    return (
-      <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', padding: space.xl, gap: space.l }}>
-        <Lock size={48} color={colors.goldText} />
-        <T v="title" align="center">
-          Drive Precise is locked
-        </T>
-        <Button title={`Unlock with ${bioName ?? 'passcode'}`} onPress={unlock} style={{ alignSelf: 'stretch' }} />
       </View>
     );
   }
@@ -111,8 +107,24 @@ function Shell() {
         <Stack.Protected guard={!user} redirectTo="/">
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
+        {/* A one-tap link from a text or email works signed in or not: the link is its own key. */}
+        <Stack.Screen name="l/[token]" />
         <Stack.Screen name="+not-found" />
       </Stack>
+      {locked ? (
+        // Drawn over the app rather than in place of it, so a half-filled booking
+        // or a car being added is still there after unlocking.
+        <View
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', padding: space.xl, gap: space.l }]}
+          accessibilityViewIsModal
+        >
+          <Lock size={48} color={colors.goldText} />
+          <T v="title" align="center">
+            Drive Precise is locked
+          </T>
+          <Button title={`Unlock with ${bioName ?? 'passcode'}`} onPress={unlock} style={{ alignSelf: 'stretch' }} />
+        </View>
+      ) : null}
     </>
   );
 }
